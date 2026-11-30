@@ -336,7 +336,7 @@ export interface SurplusPanelLead {
     /** The fee as a percent of the check, typed or the schedule's effective rate. */
     feePercent: number;
     feeScheduled: boolean;
-    /** How the fee was arrived at: "40% of $50,000 + 35% of $25,000" or "12%". */
+    /** How the fee was arrived at: "30% of $75,000" or "12%". */
     feeLabel: string;
     feeSchedule: string;
     capPct: number | null;

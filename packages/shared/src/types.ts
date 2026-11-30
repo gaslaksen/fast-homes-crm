@@ -407,10 +407,12 @@ export const SURPLUS_EXPENSE_KINDS: [string, string][] = [
 ];
 
 /**
- * The fee schedule in the Client Recovery Services Agreement, section 3(d):
- * tiers applied to successive portions of the Gross Recovery. The agreement's
- * own examples: $10,000 pays $4,000; $75,000 pays $28,750; $150,000 pays
- * $52,500. Section 3(f) reduces the fee to any legal maximum that applies.
+ * The fee schedule in the Client Recovery Services Agreement, section 3(d).
+ * Since 2026-11-30 it is a flat 30% of the Gross Recovery (Ian's decision,
+ * replacing 40% of the first $50,000, 35% of the next $50,000 and 30% above
+ * $100,000): $10,000 pays $3,000; $75,000 pays $22,500. The tier shape stays
+ * so a future schedule can add portions again. Section 3(f) reduces the fee
+ * to any legal maximum that applies.
  */
 export interface SurplusFeeTier {
   /** The top of this portion, or null for everything above the last one. */
@@ -418,15 +420,15 @@ export interface SurplusFeeTier {
   pct: number;
 }
 
-export const SURPLUS_FEE_TIERS: SurplusFeeTier[] = [
-  { upTo: 50_000, pct: 40 },
-  { upTo: 100_000, pct: 35 },
-  { upTo: null, pct: 30 },
-];
+export const SURPLUS_FEE_TIERS: SurplusFeeTier[] = [{ upTo: null, pct: 30 }];
 
-/** "40% of the first $50,000, 35% of the next $50,000, and 30% above $100,000". */
+/**
+ * "30% of the recovery" for a flat schedule, or for tiers
+ * "40% of the first $50,000, 35% of the next $50,000, and 30% above $100,000".
+ */
 export function surplusFeeScheduleLabel(tiers: SurplusFeeTier[] = SURPLUS_FEE_TIERS): string {
   const money = (n: number) => `$${n.toLocaleString('en-US')}`;
+  if (tiers.length === 1 && tiers[0].upTo == null) return `${tiers[0].pct}% of the recovery`;
   const parts = tiers.map((t, i) => {
     const from = i === 0 ? 0 : tiers[i - 1].upTo || 0;
     if (t.upTo == null) return `${t.pct}% above ${money(from)}`;
@@ -451,7 +453,7 @@ export function surplusFeeSchedule(
   breakdown: { from: number; to: number; pct: number; amount: number }[];
   /** The schedule came out above the legal cap and was reduced to it. */
   capped: boolean;
-  /** "40% of $50,000 + 35% of $25,000", or "30% cap" when reduced. */
+  /** "30% of $75,000", or "12% cap" when reduced. */
   label: string;
 } {
   const tiers = opts.tiers || SURPLUS_FEE_TIERS;
@@ -506,7 +508,7 @@ export function surplusDisbursement(input: {
   feePercent: number;
   /** True when the schedule set the fee, false when a percent was typed. */
   feeScheduled: boolean;
-  /** How the fee was arrived at, for the report: "40% of $50,000 + 35% of $25,000" or "12%". */
+  /** How the fee was arrived at, for the report: "30% of $75,000" or "12%". */
   feeLabel: string;
   expensesTotal: number;
   claimantShare: number;

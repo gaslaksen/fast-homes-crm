@@ -288,8 +288,8 @@ describe('the waterfall', () => {
   });
 
   it('quotes the agreement schedule on what reaches the claimant where no cap applies', () => {
-    // 40% of 50,000 + 35% of 7,000 on a 57,000 net.
-    expect(estFee(withLiens)).toBe(22450);
+    // A flat 30% of a 57,000 net.
+    expect(estFee(withLiens)).toBe(17100);
   });
 
   it('reduces the schedule to the legal cap where one applies', () => {
@@ -338,7 +338,7 @@ describe('complianceGate', () => {
   });
 
   it('clears a clerk-held tax deed surplus with no statutory cap, and does not call the schedule a cap', () => {
-    // 40% of the surplus is fine here: no statute reaches funds at the clerk.
+    // Consideration over 30% is fine here: no statute reaches funds at the clerk.
     const g = complianceGate({ ...clean, totalConsideration: 24000 }, NOW);
     expect(g.clear).toBe(true);
     expect(g.rule?.feeCap).toBeNull();
