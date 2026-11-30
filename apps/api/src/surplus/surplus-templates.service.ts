@@ -55,7 +55,7 @@ export const MERGE_FIELDS: { key: string; meaning: string }[] = [
   { key: 'county', meaning: 'The county' },
   { key: 'surplusAmount', meaning: 'The surplus as stated in the mailed notice. Never say it to a third party.' },
   { key: 'feeTerms', meaning: "The fee wording for this case: the agreement's schedule, and the legal cap where one applies" },
-  { key: 'feeSchedule', meaning: "The agreement's tiers in words: 40% of the first $50,000, 35% of the next $50,000, and 30% above $100,000" },
+  { key: 'feeSchedule', meaning: "The agreement's fee in words: 30% of the recovery" },
   { key: 'estimatedFee', meaning: "The fee the schedule would earn on the surplus stated in the notice, for the Schedule of Funds" },
   { key: 'estimatedNet', meaning: 'The surplus stated in the notice less the estimated fee' },
   { key: 'callbackNumber', meaning: 'The Dig Deeper line' },

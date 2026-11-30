@@ -7,29 +7,47 @@ import { surplusDisbursement, surplusFeeSchedule, surplusFeeScheduleLabel } from
  * counts toward the Florida cap alongside the fee.
  */
 describe('surplusFeeSchedule', () => {
-  it('matches the three examples printed in the agreement', () => {
-    expect(surplusFeeSchedule(10000).fee).toBe(4000);
-    expect(surplusFeeSchedule(75000).fee).toBe(28750);
-    expect(surplusFeeSchedule(150000).fee).toBe(52500);
+  it('charges a flat 30% from the $5,000 floor through $100,000 and above', () => {
+    expect(surplusFeeSchedule(5000).fee).toBe(1500);
+    expect(surplusFeeSchedule(10000).fee).toBe(3000);
+    expect(surplusFeeSchedule(75000).fee).toBe(22500);
+    expect(surplusFeeSchedule(100000).fee).toBe(30000);
+    expect(surplusFeeSchedule(150000).fee).toBe(45000);
   });
 
-  it("shows the arithmetic tier by tier, the way the agreement's table does", () => {
+  it('shows the arithmetic as one line', () => {
     const r = surplusFeeSchedule(75000);
-    expect(r.label).toBe('40% of $50,000 + 35% of $25,000');
-    expect(r.breakdown).toEqual([
-      { from: 0, to: 50000, pct: 40, amount: 20000 },
-      { from: 50000, to: 75000, pct: 35, amount: 8750 },
-    ]);
-    expect(r.effectivePct).toBeCloseTo(38.33, 2);
+    expect(r.label).toBe('30% of $75,000');
+    expect(r.breakdown).toEqual([{ from: 0, to: 75000, pct: 30, amount: 22500 }]);
+    expect(r.effectivePct).toBe(30);
     expect(r.capped).toBe(false);
   });
 
   it('reduces to the legal cap where one applies, per section 3(f)', () => {
+    const r = surplusFeeSchedule(75000, { capPct: 12 });
+    expect(r.fee).toBe(9000);
+    expect(r.capped).toBe(true);
+    expect(r.label).toBe('12% cap');
+    expect(r.effectivePct).toBe(12);
+  });
+
+  it('is not reduced by a cap equal to the fee (escheated funds at 30)', () => {
     const r = surplusFeeSchedule(75000, { capPct: 30 });
     expect(r.fee).toBe(22500);
-    expect(r.capped).toBe(true);
-    expect(r.label).toBe('30% cap');
-    expect(r.effectivePct).toBe(30);
+    expect(r.capped).toBe(false);
+    expect(r.label).toBe('30% of $75,000');
+  });
+
+  it('still works out a tiered schedule if one is passed', () => {
+    const tiers = [
+      { upTo: 50_000, pct: 40 },
+      { upTo: 100_000, pct: 35 },
+      { upTo: null, pct: 30 },
+    ];
+    const r = surplusFeeSchedule(75000, { tiers });
+    expect(r.fee).toBe(28750);
+    expect(r.label).toBe('40% of $50,000 + 35% of $25,000');
+    expect(surplusFeeScheduleLabel(tiers)).toBe('40% of the first $50,000, 35% of the next $50,000, and 30% above $100,000');
   });
 
   it('handles nothing recovered', () => {
@@ -40,7 +58,7 @@ describe('surplusFeeSchedule', () => {
   });
 
   it('says the schedule in words', () => {
-    expect(surplusFeeScheduleLabel()).toBe('40% of the first $50,000, 35% of the next $50,000, and 30% above $100,000');
+    expect(surplusFeeScheduleLabel()).toBe('30% of the recovery');
   });
 });
 
@@ -48,10 +66,10 @@ describe('surplusDisbursement', () => {
   it('follows the agreement schedule when no percent is typed', () => {
     const r = surplusDisbursement({ checkAmount: 75000, feePercent: null, expensesTotal: 0, expensesFromClaimantShare: false, capPct: null });
     expect(r.feeScheduled).toBe(true);
-    expect(r.fee).toBe(28750);
-    expect(r.feePercent).toBeCloseTo(38.33, 2);
-    expect(r.feeLabel).toBe('40% of $50,000 + 35% of $25,000');
-    expect(r.claimantShare).toBe(46250);
+    expect(r.fee).toBe(22500);
+    expect(r.feePercent).toBe(30);
+    expect(r.feeLabel).toBe('30% of $75,000');
+    expect(r.claimantShare).toBe(52500);
     expect(r.overCap).toBe(false);
   });
 
