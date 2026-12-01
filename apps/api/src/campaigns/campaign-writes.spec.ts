@@ -76,7 +76,7 @@ describe('campaign edit', () => {
     );
     expect(prisma.campaign.findFirst).toHaveBeenCalledWith({
       where: { id: 'camp_1', organizationId: 'org1' },
-      select: { id: true },
+      select: { id: true, isActive: true },
     });
     expect(update).not.toHaveBeenCalled();
   });

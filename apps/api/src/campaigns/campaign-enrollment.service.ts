@@ -271,19 +271,25 @@ export class CampaignEnrollmentService {
   }
 
   /**
-   * Recompute nextSendAt for everyone already enrolled, from the campaign's
-   * CURRENT step delays.
+   * Move enrolled leads LATER onto the campaign's current step delays, after
+   * an edit that changed the timing.
    *
-   * Enrollment stamps nextSendAt once, at enrollment time, so editing a
-   * campaign's delays afterwards used to leave the existing queue sitting on
-   * the old schedule - change step 1 from "day 2" to "immediately" and the
-   * leads already in the campaign still waited two days. This brings them in
-   * line without the alternative of removing and re-adding everyone, which
-   * throws away enrollment history.
+   * Enrollment stamps nextSendAt once, so a delay made longer afterwards would
+   * otherwise leave the existing queue on the old, earlier schedule. This
+   * pushes them back to the new time.
    *
-   * Safe to run at any time: nextSendAt is derived from (enrolledAt,
-   * cumulative delay), so re-deriving it is idempotent. Editing message copy
-   * moves nobody; only editing a delay does.
+   * It never moves a send earlier, and never into the past. The stored time is
+   * often later than "enrolled at + delay" on purpose: the sender adds an hour
+   * after each send, waits out the email caps, and defers held files a day at
+   * a time. Re-deriving from the formula threw all of that away, and for
+   * anyone enrolled a while ago the formula lands in the past, so every one of
+   * them went out on the next run (seven leads at once on 2026-11-27). A
+   * shorter delay therefore applies to new enrollments and to later steps as
+   * they come round, not to a send already scheduled.
+   *
+   * The controller calls this only when the edit changed a delay, a send
+   * window, or the steps themselves (CampaignsService.updateCampaign's
+   * scheduleChanged), so a wording-only edit moves nobody.
    *
    * Deliberately narrow about what it touches:
    *   - ACTIVE only. Paused, replied, completed and removed enrollments keep
@@ -320,8 +326,9 @@ export class CampaignEnrollmentService {
 
       const nextSendAt = this.execution.calculateNextSendAt(nextStep, e.enrolledAt);
 
-      // Within a second of where it already sits: nothing to write.
-      if (e.nextSendAt && Math.abs(nextSendAt.getTime() - e.nextSendAt.getTime()) < 1000) {
+      // Only ever later than where it already sits, and only into the future.
+      // Earlier, the same, or already past: leave it alone.
+      if (!e.nextSendAt || nextSendAt.getTime() <= e.nextSendAt.getTime() + 1000 || nextSendAt <= now) {
         skipped++;
         continue;
       }

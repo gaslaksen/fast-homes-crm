@@ -208,12 +208,20 @@ export class CampaignExecutionService implements OnModuleInit {
     // Find the current step (by stepOrder = currentStepOrder + 1, since we use 1-indexed stepOrder)
     const currentStep = steps.find((s: any) => s.stepOrder === enrollment.currentStepOrder + 1);
 
-    if (!currentStep || !currentStep.isActive) {
-      // No more steps — mark complete
+    if (!currentStep) {
+      // No more steps: mark complete.
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
         data: { status: 'COMPLETED', completedAt: new Date(), nextSendAt: null },
       });
+      return;
+    }
+
+    if (!currentStep.isActive) {
+      // A step switched off in the builder is passed over, not the end of the
+      // campaign. It used to mark everyone who reached it COMPLETED, so turning
+      // off one message in the middle silently cancelled every later one.
+      await this.skipInactiveStep(enrollment, steps, currentStep);
       return;
     }
 
@@ -376,6 +384,32 @@ export class CampaignExecutionService implements OnModuleInit {
         },
       });
     }
+  }
+
+  /**
+   * Move an enrollment past a switched-off step without sending or logging
+   * anything. The next step gets its usual cumulative time, but never sooner
+   * than now or an hour after the last message actually sent, so passing over
+   * a step does not put two messages minutes apart.
+   */
+  private async skipInactiveStep(enrollment: any, steps: any[], step: any) {
+    const nextStep = steps.find((s: any) => s.stepOrder === step.stepOrder + 1);
+    if (!nextStep) {
+      await this.prisma.campaignEnrollment.update({
+        where: { id: enrollment.id },
+        data: { currentStepOrder: step.stepOrder, status: 'COMPLETED', completedAt: new Date(), nextSendAt: null },
+      });
+      return;
+    }
+    const floors = [Date.now()];
+    if (enrollment.lastContactAt) floors.push(new Date(enrollment.lastContactAt).getTime() + 60 * 60 * 1000);
+    const planned = this.calculateNextSendAt(nextStep, enrollment.enrolledAt);
+    const nextSendAt = new Date(Math.max(planned.getTime(), ...floors));
+    await this.prisma.campaignEnrollment.update({
+      where: { id: enrollment.id },
+      data: { currentStepOrder: step.stepOrder, nextSendAt },
+    });
+    this.logger.log(`Enrollment ${enrollment.id} passed over switched-off step ${step.stepOrder}`);
   }
 
   /**

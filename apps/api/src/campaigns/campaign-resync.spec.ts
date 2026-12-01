@@ -3,9 +3,11 @@ import { CampaignExecutionService } from './campaign-execution.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 // Fixed dates well either side of any real clock, so "is this due now?"
-// never depends on when the suite happens to run.
-const ENROLLED_AT = new Date('2020-08-05T15:17:00Z');
-const FAR_FUTURE = new Date('2099-01-01T00:00:00Z');
+// never depends on when the suite happens to run. FUTURE is an enrollment
+// whose sends are all still ahead; PAST is one enrolled long ago, like the
+// leads that all went out at once on 2026-11-27.
+const FUTURE = new Date('2099-01-01T15:00:00Z');
+const PAST = new Date('2020-08-05T15:17:00Z');
 
 /**
  * Prisma stub holding a fixed set of enrollments and recording every
@@ -50,56 +52,73 @@ function stub(opts: {
 function enrollment(over: any = {}) {
   return {
     id: over.id || 'enr-1',
-    enrolledAt: over.enrolledAt || ENROLLED_AT,
+    enrolledAt: over.enrolledAt || FUTURE,
     currentStepOrder: over.currentStepOrder ?? 0,
-    nextSendAt: 'nextSendAt' in over ? over.nextSendAt : new Date('2020-08-07T15:17:00Z'),
+    nextSendAt: 'nextSendAt' in over ? over.nextSendAt : new Date('2099-01-03T15:00:00Z'),
   };
 }
 
-const STEPS_DAY2 = [{ stepOrder: 1, delayDays: 2, delayHours: 0 }, { stepOrder: 2, delayDays: 4, delayHours: 0 }];
-const STEPS_NOW = [{ stepOrder: 1, delayDays: 0, delayHours: 0 }, { stepOrder: 2, delayDays: 4, delayHours: 0 }];
+const day = (n: number) => ({ delayDays: n, delayHours: 0 });
+const STEPS = (first: number, second: number) => [
+  { stepOrder: 1, ...day(first) },
+  { stepOrder: 2, ...day(second) },
+];
 
 describe('CampaignEnrollmentService.resyncSchedule', () => {
-  it('pulls a day-2 first step back to enrollment time when the delay is set to 0', async () => {
-    const { service, writes } = stub({ steps: STEPS_NOW, enrollments: [enrollment()] });
+  it('pushes a send later when a delay gets longer', async () => {
+    const { service, writes } = stub({ steps: STEPS(5, 8), enrollments: [enrollment()] });
     const res = await service.resyncSchedule('camp-1');
 
     expect(writes).toHaveLength(1);
-    // Step 1 at delay 0 anchors on enrolledAt, which is already past: due now.
-    expect(writes[0].nextSendAt.toISOString()).toBe(ENROLLED_AT.toISOString());
-    expect(res).toMatchObject({ rescheduled: 1, dueNow: 1, unchanged: 0 });
+    expect(writes[0].nextSendAt.toISOString()).toBe('2099-01-06T15:00:00.000Z');
+    expect(res).toMatchObject({ rescheduled: 1, dueNow: 0, unchanged: 0 });
   });
 
-  it('moves nobody when the delays are unchanged, so a copy-only edit is inert', async () => {
-    const { service, writes } = stub({ steps: STEPS_DAY2, enrollments: [enrollment()] });
+  it('never pulls a scheduled send earlier when a delay gets shorter', async () => {
+    const { service, writes } = stub({ steps: STEPS(0, 4), enrollments: [enrollment()] });
     const res = await service.resyncSchedule('camp-1');
 
     expect(writes).toHaveLength(0);
     expect(res).toMatchObject({ rescheduled: 0, dueNow: 0, unchanged: 1 });
   });
 
-  it('pushes sends later as readily as earlier', async () => {
+  it('leaves a send the sender deferred where it is (the 2026-11-27 case)', async () => {
+    // Enrolled long ago; the sender had pushed the next send out (email cap,
+    // catch-up hour, hold). The formula lands years in the past. It used to
+    // overwrite the deferred time and make the lead due on the next run.
+    const deferred = new Date('2099-02-01T00:00:00Z');
     const { service, writes } = stub({
-      steps: [{ stepOrder: 1, delayDays: 5, delayHours: 0 }],
-      enrollments: [enrollment()],
+      steps: STEPS(2, 4),
+      enrollments: [enrollment({ enrolledAt: PAST, nextSendAt: deferred })],
+    });
+    const res = await service.resyncSchedule('camp-1');
+
+    expect(writes).toHaveLength(0);
+    expect(res).toMatchObject({ rescheduled: 0, dueNow: 0 });
+  });
+
+  it('never writes a time that is already past, even when it is later', async () => {
+    const { service, writes } = stub({
+      steps: STEPS(9, 12),
+      enrollments: [enrollment({ enrolledAt: PAST, nextSendAt: new Date('2020-08-07T15:17:00Z') })],
     });
     await service.resyncSchedule('camp-1');
-    expect(writes[0].nextSendAt.toISOString()).toBe('2020-08-10T15:17:00.000Z');
+    expect(writes).toHaveLength(0);
   });
 
   it('anchors mid-flight enrollments on their own next step, not step 1', async () => {
     const { service, writes } = stub({
-      steps: STEPS_NOW,
-      enrollments: [enrollment({ currentStepOrder: 1, nextSendAt: new Date('2020-08-20T15:17:00Z') })],
+      steps: STEPS(0, 6),
+      enrollments: [enrollment({ currentStepOrder: 1, nextSendAt: new Date('2099-01-05T15:00:00Z') })],
     });
     await service.resyncSchedule('camp-1');
-    // Step 2, delay 4 days from enrollment.
-    expect(writes[0].nextSendAt.toISOString()).toBe('2020-08-09T15:17:00.000Z');
+    // Step 2, now 6 days from enrollment instead of 4.
+    expect(writes[0].nextSendAt.toISOString()).toBe('2099-01-07T15:00:00.000Z');
   });
 
   it('leaves an enrollment past its last step alone', async () => {
     const { service, writes } = stub({
-      steps: STEPS_NOW,
+      steps: STEPS(0, 4),
       enrollments: [enrollment({ currentStepOrder: 2 })],
     });
     const res = await service.resyncSchedule('camp-1');
@@ -108,7 +127,7 @@ describe('CampaignEnrollmentService.resyncSchedule', () => {
   });
 
   it('only ever queries ACTIVE enrollments that are not mid-send', async () => {
-    const { service, queried } = stub({ steps: STEPS_NOW, enrollments: [] });
+    const { service, queried } = stub({ steps: STEPS(0, 4), enrollments: [] });
     await service.resyncSchedule('camp-1');
 
     // A null nextSendAt is the cron's in-flight claim. Resyncing one would
@@ -122,7 +141,7 @@ describe('CampaignEnrollmentService.resyncSchedule', () => {
 
   it('yields to the cron when it claims an enrollment mid-resync', async () => {
     const { service, writes } = stub({
-      steps: STEPS_NOW,
+      steps: STEPS(5, 8),
       enrollments: [enrollment({ id: 'enr-1' }), enrollment({ id: 'enr-2' })],
       claimedDuringResync: ['enr-1'],
     });
@@ -130,20 +149,6 @@ describe('CampaignEnrollmentService.resyncSchedule', () => {
 
     expect(writes.map((w) => w.id)).toEqual(['enr-2']);
     expect(res).toMatchObject({ rescheduled: 1, unchanged: 1 });
-  });
-
-  it('reports how many became due immediately, for the confirmation the UI shows', async () => {
-    const { service } = stub({
-      steps: STEPS_NOW,
-      enrollments: [
-        enrollment({ id: 'a' }),
-        enrollment({ id: 'b' }),
-        // Enrolled far enough in the future that delay 0 is still ahead of now.
-        enrollment({ id: 'c', enrolledAt: FAR_FUTURE, nextSendAt: new Date('2099-01-03T00:00:00Z') }),
-      ],
-    });
-    const res = await service.resyncSchedule('camp-1');
-    expect(res).toMatchObject({ rescheduled: 3, dueNow: 2 });
   });
 
   it('refuses an unknown campaign', async () => {

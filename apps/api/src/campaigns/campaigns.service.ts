@@ -1,6 +1,14 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { toE164 } from '../phone-numbers/phone-numbers.service';
+import { planStepMerge } from './campaign-step-merge.util';
+
+/**
+ * Gap between the overdue sends a campaign releases when it is switched back
+ * on. Two minutes against the five-minute cron is two or three sends a run
+ * per campaign, so a paused week comes back as a trickle, not a burst.
+ */
+export const BACKLOG_SPACING_MS = 2 * 60 * 1000;
 
 export interface CreateCampaignDto {
   name: string;
@@ -19,6 +27,8 @@ export interface CreateCampaignDto {
 }
 
 export interface CreateStepDto {
+  /** The saved step this edits. Absent on a step added in this edit. */
+  id?: string;
   stepOrder: number;
   channel: 'TEXT' | 'EMAIL';
   delayDays?: number;
@@ -90,7 +100,7 @@ export class CampaignsService {
    */
   private async findOwned(id: string, organizationId?: string) {
     const campaign = organizationId
-      ? await this.prisma.campaign.findFirst({ where: { id, organizationId }, select: { id: true } })
+      ? await this.prisma.campaign.findFirst({ where: { id, organizationId }, select: { id: true, isActive: true } })
       : null;
     if (!campaign) throw new NotFoundException('Campaign not found');
     return campaign;
@@ -126,8 +136,15 @@ export class CampaignsService {
     });
   }
 
+  /**
+   * Save an edit. The result carries `scheduleChanged`, true only when a step
+   * was added, removed or moved or a delay or send window changed; the
+   * controller resyncs the enrolled leads only then. A wording-only edit
+   * leaves every send time exactly where it was: resyncing on every save is
+   * what made seven leads due at once on 2026-11-27.
+   */
   async updateCampaign(id: string, dto: Partial<CreateCampaignDto>, organizationId?: string) {
-    await this.findOwned(id, organizationId);
+    const owned = await this.findOwned(id, organizationId);
     const { steps } = dto;
     const fromNumber = this.normalizeFromNumber(dto.fromNumber);
     // Absent leaves the company alone; null clears it.
@@ -138,63 +155,96 @@ export class CampaignsService {
       ...(fromNumber !== undefined && { fromNumber }),
       ...(brandId !== undefined && { brandId }),
     };
-    return this.prisma.$transaction(async (tx) => {
-      const campaign = await tx.campaign.update({
+    let scheduleChanged = false;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.campaign.update({
         where: { id },
         data: campaignData,
       });
 
       if (steps !== undefined) {
-        // Merge-by-stepOrder: update existing rows in place so their IDs
-        // (and CampaignMessageLog history) survive the edit. Only create new
-        // rows for orders we haven't seen, and only delete rows whose order
-        // is no longer in the incoming set.
         const existing = await tx.campaignStep.findMany({
           where: { campaignId: id },
         });
-        const existingByOrder = new Map(existing.map((s) => [s.stepOrder, s]));
-        const incomingOrders = new Set(steps.map((s) => s.stepOrder));
+        const plan = planStepMerge(existing, steps);
+        scheduleChanged = plan.scheduleChanged;
 
-        for (const s of steps) {
-          const prev = existingByOrder.get(s.stepOrder);
-          const data = {
-            channel: s.channel,
-            delayDays: s.delayDays ?? 0,
-            delayHours: s.delayHours ?? 0,
-            sendWindowStart: s.sendWindowStart,
-            sendWindowEnd: s.sendWindowEnd,
-            subject: s.subject,
-            body: s.body,
-            isActive: s.isActive ?? true,
-          };
-          if (prev) {
-            await tx.campaignStep.update({
-              where: { id: prev.id },
-              data,
-            });
-          } else {
-            await tx.campaignStep.create({
-              data: { campaignId: id, stepOrder: s.stepOrder, ...data },
-            });
+        const dataOf = (s: CreateStepDto) => ({
+          stepOrder: s.stepOrder,
+          channel: s.channel,
+          delayDays: s.delayDays ?? 0,
+          delayHours: s.delayHours ?? 0,
+          sendWindowStart: s.sendWindowStart,
+          sendWindowEnd: s.sendWindowEnd,
+          subject: s.subject,
+          body: s.body,
+          isActive: s.isActive ?? true,
+        });
+
+        for (const u of plan.updates) {
+          await tx.campaignStep.update({ where: { id: u.id }, data: dataOf(u.step) });
+        }
+        for (const s of plan.creates) {
+          await tx.campaignStep.create({ data: { campaignId: id, ...dataOf(s) } });
+        }
+        // Their message logs stay, with the step link set to null by the
+        // foreign key, so what a lead was sent is still on record.
+        if (plan.removedIds.length > 0) {
+          await tx.campaignStep.deleteMany({ where: { id: { in: plan.removedIds } } });
+        }
+
+        // Enrollments count progress by position. Move each one to the new
+        // position of the last step it received, so an inserted step is not
+        // sent to someone already past it and nobody is sent a step twice.
+        if (plan.positionsChanged) {
+          const enrolled = await tx.campaignEnrollment.findMany({
+            where: { campaignId: id, status: { in: ['ACTIVE', 'PAUSED'] }, currentStepOrder: { gt: 0 } },
+            select: { id: true, currentStepOrder: true },
+          });
+          for (const e of enrolled) {
+            const next = plan.remapPosition(e.currentStepOrder);
+            if (next !== e.currentStepOrder) {
+              await tx.campaignEnrollment.update({ where: { id: e.id }, data: { currentStepOrder: next } });
+            }
           }
         }
-
-        // Remove steps that are no longer present. Clean up their message
-        // logs first to satisfy the FK constraint.
-        const removed = existing.filter((s) => !incomingOrders.has(s.stepOrder));
-        if (removed.length > 0) {
-          const removedIds = removed.map((s) => s.id);
-          await tx.campaignMessageLog.deleteMany({
-            where: { stepId: { in: removedIds } },
-          });
-          await tx.campaignStep.deleteMany({
-            where: { id: { in: removedIds } },
-          });
-        }
       }
-
-      return this.getCampaignDetail(id);
     });
+
+    if (owned.isActive === false && dto.isActive === true) await this.spreadBacklog(id);
+
+    const detail = await this.getCampaignDetail(id);
+    return { ...detail, scheduleChanged };
+  }
+
+  /**
+   * Space out the sends that came due while a campaign was switched off.
+   *
+   * The cron holds an inactive campaign's enrollments where they are, so a
+   * campaign off for a week has a week of sends due the moment it is turned
+   * back on, and they used to go out together on the next run. Each overdue
+   * enrollment gets its own slot, oldest first, BACKLOG_SPACING_MS apart.
+   * The write is conditional on the time it read, so a send the cron already
+   * claimed is left alone.
+   */
+  async spreadBacklog(campaignId: string, now = new Date()) {
+    const overdue = await this.prisma.campaignEnrollment.findMany({
+      where: { campaignId, status: 'ACTIVE', nextSendAt: { lte: now } },
+      select: { id: true, nextSendAt: true },
+      orderBy: [{ nextSendAt: 'asc' }, { id: 'asc' }],
+    });
+    let slot = 0;
+    for (const e of overdue) {
+      slot += 1;
+      await this.prisma.campaignEnrollment.updateMany({
+        where: { id: e.id, nextSendAt: e.nextSendAt },
+        data: { nextSendAt: new Date(now.getTime() + slot * BACKLOG_SPACING_MS) },
+      });
+    }
+    if (overdue.length > 0) {
+      this.logger.log(`Campaign ${campaignId} switched on: ${overdue.length} overdue send(s) spread over ${(slot * BACKLOG_SPACING_MS) / 60000} minutes`);
+    }
+    return overdue.length;
   }
 
   async deleteCampaign(id: string, organizationId?: string) {
@@ -231,11 +281,13 @@ export class CampaignsService {
   }
 
   async toggleCampaign(id: string, isActive: boolean, organizationId?: string) {
-    await this.findOwned(id, organizationId);
-    return this.prisma.campaign.update({
+    const owned = await this.findOwned(id, organizationId);
+    const campaign = await this.prisma.campaign.update({
       where: { id },
       data: { isActive },
     });
+    if (owned.isActive === false && isActive) await this.spreadBacklog(id);
+    return campaign;
   }
 
   async getCampaigns(organizationId?: string) {

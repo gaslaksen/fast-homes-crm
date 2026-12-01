@@ -76,7 +76,8 @@ export class CampaignsController {
   ) {
     const { organizationId } = this.decodeToken(authHeader);
     const campaign = await this.campaignsService.updateCampaign(id, body, organizationId);
-    if (body?.steps === undefined) return campaign;
+    // Only a timing change touches the enrolled leads' send times.
+    if (body?.steps === undefined || !campaign.scheduleChanged) return campaign;
     const resync = await this.enrollmentService.resyncSchedule(id);
     return { ...campaign, resync };
   }
