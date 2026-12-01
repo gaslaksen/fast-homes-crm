@@ -2038,8 +2038,10 @@ model CampaignMessageLog {
   id           String             @id @default(cuid())
   enrollmentId String
   enrollment   CampaignEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  stepId       String
-  step         CampaignStep       @relation(fields: [stepId], references: [id])
+  /// Null once the step was deleted from the campaign. The send stays on
+  /// record: deleting a step used to delete every message it had sent.
+  stepId       String?
+  step         CampaignStep?      @relation(fields: [stepId], references: [id], onDelete: SetNull)
   channel      CampaignChannel
   sentAt       DateTime           @default(now())
   messageBody  String
