@@ -25,6 +25,12 @@ function setup(opts: { isActive?: boolean; steps?: any[]; enrollments?: any[]; o
       deleteMany: jest.fn(async (a: any) => stepDeletes.push(a)),
     },
     campaignMessageLog: { deleteMany: jest.fn() },
+    campaignRevision: {
+      create: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn(),
+    },
+    user: { findUnique: jest.fn().mockResolvedValue(null) },
     campaignEnrollment: {
       findMany: jest.fn(async (args: any) => (args.where.nextSendAt ? opts.overdue ?? [] : opts.enrollments ?? [])),
       update: jest.fn(async (a: any) => enrollmentUpdates.push(a)),

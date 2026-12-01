@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import CampaignBuilder from '@/components/drip/CampaignBuilder';
+import CampaignHistory from '@/components/drip/CampaignHistory';
 import { campaignAPI } from '@/lib/api';
 
 export default function EditCampaignPage() {
@@ -65,6 +66,7 @@ export default function EditCampaignPage() {
         ) : (
           <div className="text-center py-16 text-gray-400 dark:text-gray-500">Campaign not found.</div>
         )}
+        {!loading && campaign && <CampaignHistory campaignId={campaign.id} />}
       </div>
     </AppShell>
   );

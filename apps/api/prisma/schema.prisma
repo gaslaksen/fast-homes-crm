@@ -1966,9 +1966,31 @@ model Campaign {
 
   steps       CampaignStep[]
   enrollments CampaignEnrollment[]
+  revisions   CampaignRevision[]
 
   @@index([brandId])
   @@map("campaigns")
+}
+
+/// The steps of a campaign as they were just BEFORE an edit changed them, so
+/// the edit can be undone. One row per save that changed a step; restoring a
+/// row goes through the same save, so the restore itself can be undone too.
+/// Only the newest CAMPAIGN_REVISIONS_KEPT rows per campaign are kept.
+model CampaignRevision {
+  id            String   @id @default(cuid())
+  campaignId    String
+  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  /// Array of steps: id, stepOrder, channel, delays, send window, subject,
+  /// body, isActive. Ids of steps since deleted are recreated on restore.
+  steps         Json
+  createdById   String?
+  /// Who saved the edit, kept as text so the history reads the same after
+  /// the user is removed.
+  createdByName String?
+  createdAt     DateTime @default(now())
+
+  @@index([campaignId, createdAt])
+  @@map("campaign_revisions")
 }
 
 model CampaignStep {

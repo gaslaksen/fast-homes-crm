@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { campaignAPI, settingsAPI } from '@/lib/api';
 import { formatPhoneDisplay } from '@/lib/format';
 import { useCompanies } from '@/lib/companies';
+import { describePreview, previewNeedsConfirm, CampaignEditPreview } from '@/lib/campaign-preview';
 
 interface Step {
   id?: string;
@@ -655,6 +656,20 @@ export default function CampaignBuilder({ initial, onSave }: CampaignBuilderProp
       };
 
       if (campaign.id) {
+        // Show what the save does to the leads already enrolled before making
+        // it. A wording-only edit touches nobody and saves without asking.
+        let preview: CampaignEditPreview | null = null;
+        try {
+          preview = (await campaignAPI.preview(campaign.id, payload)).data;
+        } catch (err) {
+          console.error('Preview failed:', err);
+          if (!confirm('Could not check how this change affects enrolled leads. Save anyway?')) return;
+        }
+        if (preview && previewNeedsConfirm(preview)) {
+          const summary = describePreview(preview).join('\n\n');
+          if (!confirm(`Before you save:\n\n${summary}\n\nSave these changes?`)) return;
+        }
+
         const res = await campaignAPI.update(campaign.id, payload);
         // A longer delay pushes the leads already enrolled later. A shorter
         // one never pulls a scheduled send earlier, and wording-only edits
