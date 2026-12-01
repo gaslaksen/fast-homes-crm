@@ -31,6 +31,10 @@ export default defineRailway(() => {
     source: github("gaslaksen/fast-homes-crm", { branch: "master", checkSuites: false, rootDirectory: "/" }),
     build: { buildCommand: "", buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "apps/api/Dockerfile" },
     start: "sh -c 'cd /app/apps/api && npx prisma migrate deploy && node /app/apps/api/dist/main'",
+    // A new deploy takes traffic only once /health answers, so one that fails
+    // to boot leaves the old build serving instead of taking the API down.
+    // /health is a plain route in main.ts with no database call.
+    healthcheck: "/health",
     preDeploy: [],
     replicas: { "europe-west4-drams3a": 1, "us-east4-eqdc4a": 1 },
     domains: [{ domain: "api.mydealcore.com", port: 3001 }],
