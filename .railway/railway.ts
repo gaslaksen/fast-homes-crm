@@ -1,7 +1,8 @@
 import { defineRailway, github, project, service } from "railway/iac";
 
-// Railway's settings for the API service, replacing the root railway.json.
-// Railway stops reading railway.json on 2026-12-01. Railway does not read this
+// Railway's settings for the API service. The root railway.json that used to
+// carry them was deleted when Railway stopped reading it on 2026-12-01; the
+// same values live in the service's own settings. Railway does not read this
 // file during a deploy either; it changes the service only through
 // `railway config apply`, so a push to master never applies it.
 //
@@ -15,8 +16,8 @@ import { defineRailway, github, project, service } from "railway/iac";
 // `railway config plan` rejects (only letters, digits, ".", "_" and "-"). The
 // service keeps its name; only the partial changed.
 //
-// railway.json's restart policy (ON_FAILURE, 10 retries) has no field here, so
-// it stays whatever the service settings in the dashboard say.
+// The restart policy (ON_FAILURE, 10 retries, stored on the service) has no
+// field here, so it stays whatever the service settings in the dashboard say.
 //
 // Variables are not managed here (`managed: false`): the ones on Railway stay
 // where they are and never land in this repository.

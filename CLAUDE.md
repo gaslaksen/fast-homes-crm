@@ -118,16 +118,18 @@ auto-responding, so the two systems do not both message the lead.
   with `fmtDay()` (`apps/web/src/components/pipelines/format.ts`). Store picked
   days at noon UTC with `calendarDayToDate()` (`apps/api/src/surplus/surplus.util.ts`)
   only when no day-count math depends on midnight.
-- **`apps/api/railway.json` is stale** and starts the API with
-  `prisma db push`, which can drop columns. Railway reads it only if the API
-  service's Root Directory is `apps/api`, so that setting must stay empty. The
-  real config is the root `railway.json`.
-- **Railway stops reading `railway.json` on 2026-12-01.** Its replacement is
-  `.railway/railway.ts` (partial export named `fast-homes-api`, its own
-  `package.json` with `"type": "module"`). Never run `railway config pull`,
-  `config init` or `config apply` without the owner's go-ahead: a config file
-  without the partial export deletes every resource it omits, Postgres and
-  Redis included.
+- **There is no `railway.json`.** Railway stopped reading Config as Code on
+  2026-12-01, and both files were deleted. The API's build and start live in
+  Railway's own service settings (Dockerfile `apps/api/Dockerfile`, start
+  command that runs `prisma migrate deploy`), which
+  `railway environment config --environment production --json` shows.
+  `.railway/railway.ts` describes the same settings as Infrastructure as Code
+  (partial export named `fast-homes-api`, its own `package.json` with
+  `"type": "module"`). Do not add a `railway.json` back. Never run
+  `railway config pull`, `config init` or `config apply` without the owner's
+  go-ahead: a config file without the partial export deletes every resource it
+  omits, Postgres and Redis included. The API service's Root Directory stays
+  empty.
 
 ## Merging and checking a deploy
 
