@@ -1,4 +1,8 @@
-FROM node:20-slim AS base
+# Node 22. Node 20 reached end of life on 2026-04-30, and AWS SDK v3 releases
+# after the first week of January 2027 require Node 22 or later. Node 24 waits
+# for a Prisma upgrade: Prisma 5.22's tested range ends at Node 22, which is
+# supported until April 2027.
+FROM node:22-slim AS base
 
 # Install OpenSSL required by Prisma
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
