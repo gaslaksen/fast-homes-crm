@@ -347,6 +347,21 @@ export class LeadsController {
     return { success: true, ...result };
   }
 
+  /**
+   * Stop all automated sends on a lead ({ stopped: true }), or turn them back
+   * on. Unlike auto-respond, this holds drips and campaigns too.
+   */
+  @Patch(':id/automated-sends')
+  async setAutomatedSends(
+    @Param('id') id: string,
+    @Body() body: { stopped: boolean },
+    @Headers('authorization') authHeader?: string,
+  ) {
+    if (typeof body?.stopped !== 'boolean') throw new BadRequestException('stopped must be true or false');
+    const { userId, organizationId } = this.decodeToken(authHeader);
+    return this.leadsService.setSendsHeld(id, body.stopped, userId, organizationId);
+  }
+
   @Patch(':id/auto-respond')
   async toggleAutoRespond(
     @Param('id') id: string,

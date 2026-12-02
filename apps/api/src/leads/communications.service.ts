@@ -51,6 +51,7 @@ type Actor =
   | { type: 'user'; name: string; avatarUrl: string | null }
   | { type: 'seller'; name: string }
   | { type: 'ai'; name: string }
+  | { type: 'drip'; name: string }
   | { type: 'system'; name: string };
 
 @Injectable()
@@ -215,6 +216,19 @@ export class CommunicationsService {
           : sellerActor
         : userActor(userId) ?? aiActor;
 
+    // A text nobody typed says what sent it. Every one used to read "AI",
+    // so a drip retrying a blocked number looked like the AI agent ignoring
+    // its pause. Rows from before the source was kept say "Automated",
+    // which is true of all of them; only a known AI reply says "AI".
+    const dripActor: Actor = { type: 'drip', name: 'Drip' };
+    const automatedActor: Actor = { type: 'system', name: 'Automated' };
+    const smsActor = (m: any, person?: TimelinePerson | null): Actor => {
+      if (m.direction === 'INBOUND' || m.sentByUserId) return commActor(m.direction, m.sentByUserId, person);
+      if (m.source === 'drip') return dripActor;
+      if (m.source === 'ai') return aiActor;
+      return automatedActor;
+    };
+
     const timeline: any[] = [];
 
     // The seller's number, so the timeline can tell a text sent to the primary
@@ -233,9 +247,11 @@ export class CommunicationsService {
         direction: m.direction,
         at: m.createdAt,
         person,
-        actor: commActor(m.direction, m.sentByUserId, person),
+        actor: smsActor(m, person),
         payload: {
           body: m.body,
+          // FAILED means it never reached the person; the thread says so.
+          status: m.status ?? null,
           media,
           sellerNumber: sellerNumber || null,
           onPrimaryNumber: !sellerNumber || !primaryKey || phoneKey(sellerNumber) === primaryKey,

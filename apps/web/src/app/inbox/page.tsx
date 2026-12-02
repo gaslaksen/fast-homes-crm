@@ -7,6 +7,7 @@ import { formatDistanceToNowStrict } from 'date-fns';
 import AppShell from '@/components/AppShell';
 import Avatar from '@/components/Avatar';
 import CommunicationsTimeline from '@/components/communications/CommunicationsTimeline';
+import AutomatedSendsSwitch from '@/components/communications/AutomatedSendsSwitch';
 import type { EmailAction } from '@/components/communications/MessageComposer';
 import MessageComposer from '@/components/communications/MessageComposer';
 import UnmatchedVoicemails from '@/components/communications/UnmatchedVoicemails';
@@ -668,6 +669,15 @@ function InboxWorkspace() {
                     Open lead
                   </Link>
                 </header>
+
+                {lead && selectedId && (
+                  <AutomatedSendsSwitch
+                    key={selectedId}
+                    leadId={selectedId}
+                    sendsHeldAt={lead.sendsHeldAt}
+                    onChange={(sendsHeldAt) => patchLead({ sendsHeldAt })}
+                  />
+                )}
 
                 {/* AI paused banner - shown when a human has stepped in */}
                 {lead && !lead.autoRespond && !lead.doNotContact && lead.status !== 'DEAD' && (

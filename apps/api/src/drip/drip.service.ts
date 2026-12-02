@@ -20,6 +20,7 @@ import {
   FALLBACK_MESSAGES,
 } from './drip.constants';
 import { businessNameForLead } from '../common/company.constants';
+import { SendRefusedError } from '../messages/send-guard';
 
 @Injectable()
 export class DripService implements OnModuleInit, OnModuleDestroy {
@@ -306,6 +307,16 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // Stop all automated sends: the sequence waits rather than ending, and
+    // carries on within a few hours of the switch going off.
+    if (lead.sendsHeldAt) {
+      const waitMs = 6 * 60 * 60 * 1000;
+      const at = Date.now() + waitMs;
+      await this.scheduleJob('send-drip', { leadId, sequenceId }, waitMs, `drip-send-${sequenceId}-stopped-${at}`, isDemo);
+      this.logger.log(`Drip ${sequenceId} waiting: automated sends are stopped on lead ${leadId}`);
+      return;
+    }
+
     // If the seller has replied AND autoRespond is on, don't send from drip —
     // sendAutoResponse handles follow-ups with full conversation context.
     const hasSellerReplied = lead.messages.some((m) => m.direction === 'INBOUND');
@@ -374,7 +385,20 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Send via messages service (no userId = automated)
-    await this.messagesService.sendMessage(leadId, messageBody);
+    try {
+      await this.messagesService.sendMessage(leadId, messageBody, undefined, undefined, undefined, 'drip');
+    } catch (err) {
+      if (!(err instanceof SendRefusedError)) throw err;
+      if (err.kind === 'duplicate') {
+        // Already said today: count the step as done and move on.
+        this.logger.warn(`Drip ${sequenceId} step not sent: ${err.message}`);
+      } else {
+        // The number cannot be texted, or sends were stopped a moment ago.
+        // End the sequence rather than retrying into it.
+        await this.cancelSequence(sequenceId, err.message);
+        return;
+      }
+    }
 
     // Update sequence state
     await this.prisma.dripSequence.update({

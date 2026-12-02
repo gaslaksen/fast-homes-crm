@@ -22,6 +22,7 @@ import {
 import { brandForLeadSource, businessNameForLead } from '../common/company.constants';
 import { splitOwnerName } from '../foreclosures/foreclosure-scoring.util';
 import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
+import { SendRefusedError } from '../messages/send-guard';
 import {
   HEIR_CONTACT_SELECT,
   LEAD_EMAILS_SELECT,
@@ -37,6 +38,14 @@ const INSTANCE_TAG = `${os.hostname()}/${process.pid}`;
 
 // Max times we retry the same step before giving up and pausing the enrollment.
 const MAX_STEP_ATTEMPTS = 5;
+
+// How long a failed send waits before the next try. It must give the row a
+// NEW nextSendAt: putting back the old one let the second API replica, which
+// read the row in the same tick, claim it again and send three more copies.
+export const RETRY_BACKOFF_MS = 15 * 60 * 1000;
+
+// How often a lead with automated sends stopped is looked at again.
+const SENDS_HELD_RECHECK_MS = 60 * 60 * 1000;
 
 // Outbound email ceilings, across every campaign and sender, because Mailgun's
 // limits are per domain and everything we send shares one.
@@ -63,7 +72,12 @@ type StepOutcome =
   // count against the attempt budget. Treating throttling as failure is how a
   // lead ends up permanently PAUSED for the sin of being 81st in the hour.
   | { kind: 'DEFERRED'; reason: string; retryAt: Date }
-  | { kind: 'SKIPPED'; reason: string };
+  | { kind: 'SKIPPED'; reason: string }
+  // The recipient cannot be reached on this channel at all (region not
+  // enabled, opted out at the carrier, a flagged number). Every later step
+  // would fail the same way, so the enrollment pauses at once with one
+  // FAILED log row, instead of 15 attempts and a FAILED text for each.
+  | { kind: 'STOPPED'; reason: string };
 
 interface LeadForTemplate {
   sellerFirstName?: string | null;
@@ -151,6 +165,9 @@ export class CampaignExecutionService implements OnModuleInit {
         // Enrollments keep their nextSendAt and resume when it is switched back
         // on, so toggling off is a hold, not a cancellation.
         campaign: { isActive: true },
+        // Stop all automated sends on the lead: the row keeps its place and
+        // goes when the switch is turned off.
+        lead: { sendsHeldAt: null },
       },
       include: {
         campaign: {
@@ -204,11 +221,12 @@ export class CampaignExecutionService implements OnModuleInit {
       try {
         await this.executeStep(enrollment);
       } catch (err) {
-        // Restore nextSendAt on unexpected failure so it retries next cron run.
+        // Put the row back for a later run on unexpected failure. A new time,
+        // never the one it had: see RETRY_BACKOFF_MS.
         try {
           await this.prisma.campaignEnrollment.update({
             where: { id: enrollment.id },
-            data: { nextSendAt: enrollment.nextSendAt },
+            data: { nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS) },
           });
         } catch (restoreErr) {
           this.logger.error(
@@ -311,13 +329,34 @@ export class CampaignExecutionService implements OnModuleInit {
         return;
       }
 
-      // Restore so the next cron run retries the same step.
+      // Retry the same step later, at a new time so no other replica that
+      // read the row this tick can claim it again.
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
-        data: { nextSendAt: enrollment.nextSendAt },
+        data: { nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS) },
       });
       this.logger.warn(
         `Enrollment ${enrollment.id} step ${currentStep.stepOrder} will retry (attempt ${priorFailures + 2}/${MAX_STEP_ATTEMPTS}): ${outcome.reason}`,
+      );
+      return;
+    }
+
+    if (outcome.kind === 'STOPPED') {
+      await this.prisma.campaignMessageLog.create({
+        data: {
+          enrollmentId: enrollment.id,
+          stepId: currentStep.id,
+          channel: currentStep.channel,
+          messageBody: renderedBody,
+          status: 'FAILED',
+        },
+      });
+      await this.prisma.campaignEnrollment.update({
+        where: { id: enrollment.id },
+        data: { status: 'PAUSED', nextSendAt: null },
+      });
+      this.logger.warn(
+        `Enrollment ${enrollment.id} step ${currentStep.stepOrder} paused, recipient cannot be reached: ${outcome.reason}`,
       );
       return;
     }
@@ -542,6 +581,17 @@ export class CampaignExecutionService implements OnModuleInit {
       }
     }
 
+    // Stop all automated sends, read fresh: the cron's query already leaves
+    // these out, but the switch may have gone on since it ran.
+    const holdNow = await this.prisma.lead.findUnique({ where: { id: lead.id }, select: { sendsHeldAt: true } });
+    if (holdNow?.sendsHeldAt) {
+      return {
+        kind: 'DEFERRED',
+        reason: 'automated sends are stopped on this lead',
+        retryAt: new Date(Date.now() + SENDS_HELD_RECHECK_MS),
+      };
+    }
+
     // A person on the case is read fresh, the same way the lead's emails are:
     // a number removed or a do not call set since enrollment wins.
     const heir = enrollment.heirId
@@ -585,7 +635,7 @@ export class CampaignExecutionService implements OnModuleInit {
       return this.sendWithRetry(enrollment, currentStep, async () => {
         // The person's own number, on the claim's thread. sendMessage checks it
         // is one this lead holds and refuses a flagged one.
-        await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to);
+        await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to, 'drip');
         return undefined;
       });
     }
@@ -613,6 +663,8 @@ export class CampaignExecutionService implements OnModuleInit {
           renderedBody,
           undefined,
           fromNumber,
+          undefined,
+          'drip',
         );
         if (result === null) {
           throw new Error('throttled — another outbound was sent <5 min ago');
@@ -722,6 +774,20 @@ export class CampaignExecutionService implements OnModuleInit {
         if (err instanceof DisclosureHoldException) {
           this.logger.warn(`Held [${currentStep.channel}] enrollment=${enrollment.id}: ${err.message}`);
           return { kind: 'SKIPPED', reason: err.message };
+        }
+
+        // Refusals that the next attempt would meet again. None is retried.
+        if (err instanceof SendRefusedError) {
+          this.logger.warn(`Refused (${err.kind}) [${currentStep.channel}] enrollment=${enrollment.id}: ${err.message}`);
+          if (err.kind === 'held') {
+            return {
+              kind: 'DEFERRED',
+              reason: err.message,
+              retryAt: new Date(Date.now() + SENDS_HELD_RECHECK_MS),
+            };
+          }
+          if (err.kind === 'duplicate') return { kind: 'SKIPPED', reason: err.message };
+          return { kind: 'STOPPED', reason: err.message };
         }
 
         // A sending limit is not a failure to retry into. Retrying burns more

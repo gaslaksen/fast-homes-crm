@@ -23,6 +23,13 @@ import { SEND_HOURS, isAllowed, sendTimeFor } from '../send-hours/send-hours.uti
 import { isCarrierStop, isOptOutReply } from '../opt-out/opt-out.util';
 import { dealFitFlags, propertyContextForPrompt } from '../leads/property-fit.util';
 import { htmlToText, normalizeEditorHtml } from './html-to-text.util';
+import {
+  DUPLICATE_WINDOW_MS,
+  SendRefusedError,
+  numberSpellings,
+  permanentProviderCode,
+  sameWords,
+} from './send-guard';
 
 const MAX_AUTO_RESPONSES_PER_DAY = 20;
 const AUTO_RESPONSE_DELAY_MS = 180_000;       // 3 minutes — wait for seller to finish typing
@@ -151,6 +158,12 @@ export class MessagesService {
     userId?: string,
     fromNumber?: string,
     toNumber?: string,
+    /**
+     * What is sending when no person is: 'drip' (a campaign or the CAMP
+     * drip), 'ai' (an AI reply) or 'auto' (any other automated text). Shown
+     * on the thread so a drip text is never taken for the AI agent.
+     */
+    source?: 'drip' | 'ai' | 'auto',
   ) {
     const lead = await this.prisma.lead.findUnique({
       where: { id: leadId },
@@ -158,6 +171,12 @@ export class MessagesService {
 
     if (!lead) {
       throw new Error('Lead not found');
+    }
+
+    // Stop all automated sends: nothing automated goes to anybody on this
+    // lead. A person can still text by hand.
+    if (!userId && lead.sendsHeldAt) {
+      throw new SendRefusedError('held', 'Automated sends are stopped on this lead');
     }
 
     const to = toNumber
@@ -175,16 +194,18 @@ export class MessagesService {
         where: { id: heirId },
         select: { name: true, doNotCall: true },
       });
-      if (person?.doNotCall) throw new Error(`${person.name} is marked do not contact and cannot be texted`);
+      if (person?.doNotCall) {
+        throw new SendRefusedError('blocked', `${person.name} is marked do not contact and cannot be texted`);
+      }
     } else if (lead.doNotContact) {
-      throw new Error('Lead is marked as Do Not Contact');
+      throw new SendRefusedError('blocked', 'Lead is marked as Do Not Contact');
     }
     // The per-number flag, not just the lead's do-not-contact. A surplus skip
     // trace routinely returns numbers on the federal registry or a litigator
     // list, and the flag beside the number was only ever a hint until here.
     const flag = await this.leadPhones.dncFor(leadId, to).catch(() => null);
     if (flag) {
-      throw new Error(`That number is flagged ${flag} and cannot be texted`);
+      throw new SendRefusedError('blocked', `That number is flagged ${flag} and cannot be texted`);
     }
     // The lead's footer clock is the claimant's, and the first text to a son
     // has to say who is writing and how to stop it even when the claimant
@@ -233,6 +254,27 @@ export class MessagesService {
       this.logger.warn(`Compliance footer lookup failed for ${leadId}: ${err.message}`);
     }
 
+    // Duplicate guard: an automated text never repeats the same words to the
+    // same phone within a day, whichever lead or sender it comes from. A
+    // FAILED row never left, so it does not count. A person sending by hand
+    // decides for themselves.
+    if (!userId) {
+      const recent = await this.prisma.message.findMany({
+        where: {
+          direction: 'OUTBOUND',
+          to: { in: numberSpellings(to) },
+          status: { not: 'FAILED' },
+          createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+        },
+        select: { body: true },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      });
+      if (recent.some((m) => sameWords(m.body, outboundBody) || sameWords(m.body, text))) {
+        throw new SendRefusedError('duplicate', `The same text already went to ${to} in the last 24 hours`);
+      }
+    }
+
     // Create message record
     const message = await this.prisma.message.create({
       data: {
@@ -243,6 +285,7 @@ export class MessagesService {
         from,
         to,
         sentByUserId: userId ?? null,
+        source: userId ? null : source ?? 'auto',
         heirId,
       },
     });
@@ -314,6 +357,13 @@ export class MessagesService {
         data: { status: 'FAILED' },
       });
 
+      // A refusal about the number itself (region not enabled, opted out at
+      // the carrier, not a mobile) fails the same way every time. Say so, so
+      // automated senders stop instead of retrying into it.
+      const code = permanentProviderCode(error);
+      if (code) {
+        throw new SendRefusedError('blocked', `Failed to send message: ${error.message} (Twilio ${code})`);
+      }
       throw new Error(`Failed to send message: ${error.message}`);
     }
   }
@@ -351,6 +401,10 @@ export class MessagesService {
     if (!lead) return false;
     if (!lead.autoRespond) {
       this.logger.log(`⏸️ Auto-respond disabled for lead ${leadId}`);
+      return false;
+    }
+    if (lead.sendsHeldAt) {
+      this.logger.log(`⏸️ Automated sends stopped on lead ${leadId}`);
       return false;
     }
     if (lead.doNotContact) {
@@ -670,7 +724,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
       // Answer on the number the seller wrote in from. Skip trace gives us up to
       // four, and replying on the primary when they texted from another one
       // sends the answer to a phone they are not holding.
-      await this.sendMessage(leadId, messageBody, undefined, undefined, await this.replyToFor(leadId));
+      await this.sendMessage(leadId, messageBody, undefined, undefined, await this.replyToFor(leadId), 'ai');
       await this.incrementAutoResponseCount(leadId);
 
       // Stamp expectations-set timestamp once the message has actually been
@@ -746,7 +800,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
     const messageBody = `Hi ${lead.sellerFirstName}, this is Dax. We just received your information about you looking to sell your house. How much are you asking for it? What are your timelines to sell?`;
 
     try {
-      await this.sendMessage(leadId, messageBody);
+      await this.sendMessage(leadId, messageBody, undefined, undefined, undefined, 'auto');
       await this.incrementAutoResponseCount(leadId);
 
       this.logger.log(`Initial outreach sent for lead ${leadId}`);
@@ -1452,7 +1506,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
         } else if (lead) {
           const businessName = businessNameForLead(lead.source, (lead as any).organization?.name);
           const ack = buildAfterHoursAck(lead.sellerFirstName, businessName);
-          await this.sendMessage(leadId, ack, undefined, undefined, await this.replyToFor(leadId));
+          await this.sendMessage(leadId, ack, undefined, undefined, await this.replyToFor(leadId), 'ai');
           this.logger.log(`🌙 After-hours ack sent for lead ${leadId}`);
         }
       } catch (err) {

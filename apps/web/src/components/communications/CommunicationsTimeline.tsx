@@ -80,6 +80,16 @@ function ActorAvatar({ actor }: { actor: Actor }) {
       </span>
     );
   }
+  if (actor.type === 'drip') {
+    return (
+      <span
+        title="Drip"
+        className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[8px] font-bold text-white bg-indigo-500 flex-shrink-0"
+      >
+        DRIP
+      </span>
+    );
+  }
   if (actor.type === 'system') {
     return (
       <span
@@ -302,6 +312,14 @@ export default function CommunicationsTimeline({
                   {item.person && <PersonChip person={item.person} outbound={outbound} />}
                   {item.payload.onPrimaryNumber === false && item.payload.sellerNumber && (
                     <NumberBadge number={item.payload.sellerNumber} outbound={outbound} />
+                  )}
+                  {outbound && item.payload.status === 'FAILED' && (
+                    <span
+                      title="The provider refused this text. It did not reach the person."
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 font-semibold"
+                    >
+                      Not delivered
+                    </span>
                   )}
                 </div>
                 {media.length > 0 && (

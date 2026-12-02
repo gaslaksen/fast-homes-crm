@@ -14,6 +14,7 @@ import AlertsCard from '@/components/leadDetailV2/AlertsCard';
 import { useContradictions } from '@/components/leadDetailV2/useContradictions';
 import { formatPhoneDisplay, getLeadAddressLine, getLeadDisplayName } from '@/lib/format';
 import CommunicationsTimeline from '@/components/communications/CommunicationsTimeline';
+import AutomatedSendsSwitch from '@/components/communications/AutomatedSendsSwitch';
 import type { EmailAction } from '@/components/communications/MessageComposer';
 import NotesPanel from '@/components/communications/NotesPanel';
 import MessageComposer from '@/components/communications/MessageComposer';
@@ -427,6 +428,12 @@ export default function LeadDetailPage() {
         {/* Communications Tab */}
         {activeTab === 'communications' && (
           <div className="flex flex-col gap-4 lg:flex-1 lg:min-h-0">
+
+              <AutomatedSendsSwitch
+                leadId={leadId}
+                sendsHeldAt={lead.sendsHeldAt}
+                onChange={(sendsHeldAt) => setLead((prev: any) => (prev ? { ...prev, sendsHeldAt } : prev))}
+              />
 
               {/* AI paused banner — shown when a human has stepped in */}
               {!lead.autoRespond && !lead.doNotContact && lead.status !== 'DEAD' && (
