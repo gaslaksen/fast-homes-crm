@@ -1004,8 +1004,8 @@ export class SurplusController {
     @Body() body: any,
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    return this.heirs.update(heirId, body, organizationId);
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    return this.heirs.update(heirId, body, organizationId, userId);
   }
 
   @Post('heirs/:heirId/delete')

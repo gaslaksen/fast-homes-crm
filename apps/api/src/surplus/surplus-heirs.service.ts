@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SurplusProbateService, ExtractedHeir, ProbateExtract } from './surplus-probate.service';
 import { normalizePhoneDigits } from '../foreclosures/foreclosure-scoring.util';
@@ -27,7 +28,14 @@ export class SurplusHeirsService {
   constructor(
     private prisma: PrismaService,
     private probate: SurplusProbateService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
   ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   /**
    * Read an uploaded filing and return the heirs for confirmation.
@@ -213,7 +221,7 @@ export class SurplusHeirsService {
     return this.toRow(created);
   }
 
-  async update(heirId: string, patch: any, organizationId?: string | null) {
+  async update(heirId: string, patch: any, organizationId?: string | null, userId?: string | null) {
     const heir = await this.find(heirId, organizationId);
     const data: any = {};
 
@@ -224,7 +232,6 @@ export class SurplusHeirsService {
       data.state = String(patch.state || '').toUpperCase().slice(0, 2) || null;
     }
     if (patch.deceased !== undefined) data.deceased = !!patch.deceased;
-    if (patch.doNotCall !== undefined) data.doNotCall = !!patch.doNotCall;
     if (patch.role !== undefined) {
       const role = String(patch.role || '');
       if (!(Object.values(SurplusPersonRole) as string[]).includes(role)) {
@@ -286,10 +293,16 @@ export class SurplusHeirsService {
       throw new BadRequestException('An heir needs a name.');
     }
 
-    const saved = await this.prisma.surplusHeir.update({ where: { id: heir.id }, data });
-    // Do not call, or found to be dead: their drips end here rather than
-    // marching on through a skip at every step.
-    if (data.doNotCall === true || data.deceased === true) {
+    let saved = await this.prisma.surplusHeir.update({ where: { id: heir.id }, data });
+    // Do not call goes through the one opt-out: their drips end as opted out
+    // and the timeline says who ticked it. Only on a real change.
+    if (patch.doNotCall !== undefined && !!patch.doNotCall !== !!heir.doNotCall) {
+      await this.optOutService.setHeirByTeam(heir.id, !!patch.doNotCall, userId);
+      saved = await this.prisma.surplusHeir.findUniqueOrThrow({ where: { id: heir.id } });
+    }
+    // Found to be dead: their drips end here rather than marching on through
+    // a skip at every step.
+    if (data.deceased === true) {
       await this.prisma.campaignEnrollment.updateMany({
         where: { heirId: heir.id, status: { in: ['ACTIVE', 'PAUSED', 'REPLIED'] } },
         data: { status: 'REMOVED', nextSendAt: null },

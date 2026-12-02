@@ -174,6 +174,21 @@ Surplus funds (Florida overages):
 - County discovery scripts must call the adapter's real parser, never a quick
   regex written for the sweep.
 
+Opt-outs (every pipeline):
+
+- Every opt-out goes through `OptOutService` (`apps/api/src/opt-out/`): STOP
+  texts, replies such as "stop texting me", the email unsubscribe link, the Do
+  not call call outcome, and every do not call / Do Not Contact box. Never
+  write `Lead.doNotContact` or a detail's `doNotCall` directly; the service
+  keeps the two in step and ends the person's drips.
+- A claimant's opt-out is the claimant's alone, and a relative's is theirs
+  alone. Relatives on a case whose claimant opted out stay reachable.
+- A START text undoes only an opt-out that came from a text
+  (`optOutSource = 'text'`). One a person, a call or an email link set stays
+  until a person clears it.
+- Any new send path checks the opt-out of whoever it reaches: the claimant's
+  `doNotContact`, or the case person's own `doNotCall`.
+
 Other pipelines and companies:
 
 - Foreclosures and Tax Sales have no automated outreach. Foreclosure leads are

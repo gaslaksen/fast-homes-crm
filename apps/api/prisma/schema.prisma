@@ -297,6 +297,10 @@ model Lead {
   
   doNotContact      Boolean  @default(false)
   unsubscribedAt    DateTime?
+  /// How the claimant opted out: 'text' (their own STOP reply), 'email' (the
+  /// unsubscribe link), 'call' (said so on a call) or 'team' (a person ticked
+  /// the box). A START text undoes only 'text'. Written by OptOutService.
+  optOutSource      String?
   autoRespond       Boolean  @default(true)
   autoResponseCount Int      @default(0)
   autoResponseDate  DateTime?
@@ -2514,6 +2518,10 @@ model SurplusHeir {
   mismatchedName  String?
 
   doNotCall Boolean @default(false)
+  /// When and how this person opted out, the same values as
+  /// Lead.optOutSource. Written by OptOutService.
+  optedOutAt   DateTime?
+  optOutSource String?
   callNotes String?
 
   /// 'heir' | 'relative' | 'neighbor' | 'friend' | 'associate'. Only a heir

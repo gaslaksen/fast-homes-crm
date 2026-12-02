@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma/prisma.module';
+import { OptOutModule } from './opt-out/opt-out.module';
 import { CronLockModule } from './common/cron-lock.module';
 import { LeadsModule } from './leads/leads.module';
 import { MessagesModule } from './messages/messages.module';
@@ -48,6 +49,7 @@ import { CompaniesModule } from './companies/companies.module';
     }),
     ScheduleModule.forRoot(),
     PrismaModule,
+    OptOutModule,
     CronLockModule,
     AuthModule,
     LeadsModule,

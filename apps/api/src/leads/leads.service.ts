@@ -1,4 +1,5 @@
 import { Injectable, Inject, forwardRef, Logger, Optional, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TouchService } from './touch.service';
 import {
@@ -66,7 +67,14 @@ export class LeadsService {
     private profitCalc: ProfitCalculationService,
     private pushService: PushService,
     private touch: TouchService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    @Optional() private optOut?: OptOutService,
   ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   /**
    * Create a new lead
@@ -838,9 +846,20 @@ export class LeadsService {
     tags?: string[];
     autoRespond?: boolean;
     [key: string]: any;
-  }) {
+  }, userId?: string | null) {
     const lead = await this.prisma.lead.findUnique({ where: { id } });
     if (!lead) throw new Error('Lead not found');
+
+    // Do Not Contact is written by the one opt-out, which also marks the
+    // lead's file, ends its drips and logs who did it. The edit page resends
+    // the box with every save, so only a real change counts.
+    let optOutChange: boolean | null = null;
+    if ('doNotContact' in data) {
+      if (data.doNotContact !== undefined && !!data.doNotContact !== !!lead.doNotContact) {
+        optOutChange = !!data.doNotContact;
+      }
+      delete data.doNotContact;
+    }
 
     // Same E.164 rule as createLead. An edit used to save whatever was typed,
     // and inbound calls and texts from that number then matched no lead.
@@ -879,10 +898,14 @@ export class LeadsService {
     const needsRescore = scoringFields.some(field => field in data);
 
     // Update lead
-    const updated = await this.prisma.lead.update({
+    let updated = await this.prisma.lead.update({
       where: { id },
       data: data as Prisma.LeadUncheckedUpdateInput,
     });
+    if (optOutChange !== null) {
+      await this.optOutService.setLeadByTeam(id, optOutChange, userId);
+      updated = (await this.prisma.lead.findUnique({ where: { id } })) || updated;
+    }
 
     // A surplus claimant's best number and email live on the Lead, so an edit
     // here can be new contact info for the board's "Contact updated" column.

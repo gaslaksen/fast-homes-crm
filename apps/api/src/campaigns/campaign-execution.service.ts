@@ -531,9 +531,8 @@ export class CampaignExecutionService implements OnModuleInit {
       if (!to) {
         return { kind: 'SKIPPED', reason: `${heir.name} has no phone number clear to text` };
       }
-      if (lead.doNotContact) {
-        return { kind: 'SKIPPED', reason: `lead ${lead.id} marked doNotContact` };
-      }
+      // The claimant's Do Not Contact is the claimant's alone. This person's
+      // own opt-out was checked above (heirBlockedReason).
       const fromNumber = enrollment.campaign?.fromNumber || undefined;
       return this.sendWithRetry(enrollment, currentStep, async () => {
         // The person's own number, on the claim's thread. sendMessage checks it
@@ -575,6 +574,15 @@ export class CampaignExecutionService implements OnModuleInit {
     }
 
     if (currentStep.channel === 'EMAIL') {
+      // The claimant's opt-out covers email as well as texts. This branch
+      // never checked it, so a claimant who texted STOP kept getting the
+      // campaign's emails. Re-read, since the enrollment's lead may be stale.
+      if (!heir) {
+        const fresh = await this.prisma.lead.findUnique({ where: { id: lead.id }, select: { doNotContact: true } });
+        if (lead.doNotContact || fresh?.doNotContact) {
+          return { kind: 'SKIPPED', reason: `lead ${lead.id} marked doNotContact` };
+        }
+      }
       // The address picked at enrollment while it is still on the lead, else
       // the lead's first email. Read fresh, so an address deleted from the
       // lead since enrollment is never mailed.

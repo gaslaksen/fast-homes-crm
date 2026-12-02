@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LeadSource, ProbateWorkStatus } from '@fast-homes/shared';
 import { countyForCity, stateForCity, citiesInCounty, personNameCase } from '../foreclosures/foreclosure-scoring.util';
@@ -32,7 +33,16 @@ export interface CreateProbateResult {
 export class ProbateService {
   private readonly logger = new Logger(ProbateService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
+  ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   /**
    * Idempotently create a probate Lead + ProbateDetail from a normalized row.
@@ -472,21 +482,27 @@ export class ProbateService {
     leadId: string,
     body: { workStatus?: string; doNotCall?: boolean; callNotes?: string },
     organizationId?: string,
+    userId?: string | null,
   ) {
     const existing = await this.prisma.probateDetail.findFirst({
       where: {
         leadId,
         ...(organizationId ? { organizationId } : {}),
       },
-      select: { id: true },
+      select: { id: true, doNotCall: true },
     });
     if (!existing) return null;
 
+    // Do not call goes through the one opt-out, which marks the lead's Do Not
+    // Contact too. The probate box used to set only this row, so the lead's
+    // drips kept texting somebody marked do not call.
+    if (body.doNotCall !== undefined && !!body.doNotCall !== !!existing.doNotCall) {
+      await this.optOutService.setLeadByTeam(leadId, !!body.doNotCall, userId);
+    }
     return this.prisma.probateDetail.update({
       where: { id: existing.id },
       data: {
         ...(body.workStatus !== undefined ? { workStatus: body.workStatus } : {}),
-        ...(body.doNotCall !== undefined ? { doNotCall: body.doNotCall } : {}),
         ...(body.callNotes !== undefined ? { callNotes: body.callNotes } : {}),
       },
     });
@@ -501,14 +517,27 @@ export class ProbateService {
     contactKey: string,
     body: { workStatus?: string; doNotCall?: boolean },
     organizationId?: string,
+    userId?: string | null,
   ) {
+    const where = {
+      contactKey,
+      ...(organizationId ? { organizationId } : {}),
+    };
+    // Every property this heir holds goes through the one opt-out, so each
+    // lead's Do Not Contact and drips follow the box, not just the rows.
+    if (body.doNotCall !== undefined) {
+      const rows = await this.prisma.probateDetail.findMany({ where, select: { leadId: true, doNotCall: true } });
+      for (const r of rows) {
+        if (!!r.doNotCall !== !!body.doNotCall) {
+          await this.optOutService.setLeadByTeam(r.leadId, !!body.doNotCall, userId);
+        }
+      }
+    }
     return this.prisma.probateDetail.updateMany({
-      where: {
-        contactKey,
-        ...(organizationId ? { organizationId } : {}),
-      },
+      where,
       data: {
         ...(body.workStatus !== undefined ? { workStatus: body.workStatus } : {}),
+        // Already written per lead above; repeated so the count covers every row.
         ...(body.doNotCall !== undefined ? { doNotCall: body.doNotCall } : {}),
       },
     });

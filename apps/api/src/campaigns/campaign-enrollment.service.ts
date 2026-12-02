@@ -183,13 +183,11 @@ export class CampaignEnrollmentService {
           : 'Lead has no phone number, so cannot be enrolled in an SMS campaign',
       );
     }
-    // A claimant marked Do Not Contact holds the whole case, people included:
-    // the send path refuses every text on the lead, so enrolling would only
-    // queue skips.
-    if (channels.has('TEXT') && lead.doNotContact) {
-      throw new BadRequestException(
-        'Lead is marked Do Not Contact, so cannot be enrolled in an SMS campaign',
-      );
+    // A claimant marked Do Not Contact is out of every drip, text or email.
+    // It is the claimant's alone: a relative on the case who never said stop
+    // can still be enrolled (their own opt-out is heirBlockedReason above).
+    if (!heir && lead.doNotContact) {
+      throw new BadRequestException('Lead is marked Do Not Contact, so cannot be enrolled in a drip campaign');
     }
 
     const recipientKey = heirId || '';
@@ -199,7 +197,9 @@ export class CampaignEnrollmentService {
     const existing = await this.prisma.campaignEnrollment.findUnique({
       where: { campaignId_leadId_recipientKey: { campaignId, leadId, recipientKey } },
     });
-    if (existing && existing.status !== 'REMOVED') {
+    // An enrollment that ended in an opt-out is restarted like a removed one:
+    // the checks above have just said this person may be contacted again.
+    if (existing && existing.status !== 'REMOVED' && existing.status !== 'OPTED_OUT') {
       if (toEmail === undefined || toEmail === existing.toEmail) return existing;
       const updated = await this.prisma.campaignEnrollment.update({
         where: { id: existing.id },
@@ -231,7 +231,7 @@ export class CampaignEnrollmentService {
     }
 
     if (existing) {
-      // Re-enroll (was REMOVED). Reset enrolledAt to now so cumulative-from-
+      // Re-enroll (was REMOVED or OPTED_OUT). Reset enrolledAt to now so cumulative-from-
       // enrollment delays anchor on the re-enrollment date, not the original
       // (which would make every step fire immediately on the next cron tick).
       const reEnrolled = await this.prisma.campaignEnrollment.update({

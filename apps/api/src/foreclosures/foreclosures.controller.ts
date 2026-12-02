@@ -290,8 +290,8 @@ export class ForeclosuresController {
     @Body() body: any,
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    const updated = await this.foreclosures.update(id, body, organizationId);
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    const updated = await this.foreclosures.update(id, body, organizationId, userId);
     if (!updated) throw new BadRequestException('Foreclosure lead not found');
     return updated;
   }

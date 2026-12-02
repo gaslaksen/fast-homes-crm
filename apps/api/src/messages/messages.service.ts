@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ScoringService } from '../scoring/scoring.service';
 import { DripService } from '../drip/drip.service';
 import { CampaignEnrollmentService } from '../campaigns/campaign-enrollment.service';
+import { LEAD_EMAILS_SELECT, knownEmails } from '../campaigns/campaign-recipient';
 import { LeadsService } from '../leads/leads.service';
 import { SmsProvider, createSmsProvider } from './sms.provider';
 import { MailerService } from '../mailer/mailer.service';
@@ -15,7 +16,9 @@ import { LeadPhonesService } from '../phone-numbers/lead-phones.service';
 import { SurplusProgressService } from '../surplus/surplus-progress.service';
 import { isSignedStage } from '../surplus/surplus-progress.util';
 import { DisclosureContext, DisclosureHoldException, disclosureHolds } from '../surplus/surplus-disclosure.util';
-import { formatPhoneNumber, isOptOutMessage } from '@fast-homes/shared';
+import { formatPhoneNumber } from '@fast-homes/shared';
+import { OptOutService } from '../opt-out/opt-out.service';
+import { isCarrierStop, isOptOutReply } from '../opt-out/opt-out.util';
 import { dealFitFlags, propertyContextForPrompt } from '../leads/property-fit.util';
 import { htmlToText, normalizeEditorHtml } from './html-to-text.util';
 
@@ -123,6 +126,8 @@ export class MessagesService {
     private leadPhones: LeadPhonesService,
     /** Moves a surplus case's stage and owner as a side effect of a text or email. */
     private progress?: SurplusProgressService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
   ) {
     this.smsProvider = createSmsProvider(this.config);
     this.twilioNumber = this.config.get<string>('TWILIO_PHONE_NUMBER') || '';
@@ -210,13 +215,25 @@ export class MessagesService {
       throw new Error('Lead not found');
     }
 
-    if (lead.doNotContact) {
-      throw new Error('Lead is marked as Do Not Contact');
-    }
-
     const to = toNumber
       ? await this.leadPhones.resolveTo(leadId, toNumber)
       : formatPhoneNumber(lead.sellerPhone);
+    // A person on a surplus case keeps their own footer clock and their own
+    // opt-out. The lead's own slots win when a number is on both.
+    const heirId = toNumber ? await this.leadPhones.heirIdForNumber(leadId, to).catch(() => null) : null;
+    // Whoever this text reaches must not have opted out. The claimant's
+    // opt-out is the claimant's alone: a relative on the case who never said
+    // stop can still be texted (Geoff, 2026-12-02), and a relative's own stop
+    // blocks only them.
+    if (heirId) {
+      const person = await this.prisma.surplusHeir.findUnique({
+        where: { id: heirId },
+        select: { name: true, doNotCall: true },
+      });
+      if (person?.doNotCall) throw new Error(`${person.name} is marked do not contact and cannot be texted`);
+    } else if (lead.doNotContact) {
+      throw new Error('Lead is marked as Do Not Contact');
+    }
     // The per-number flag, not just the lead's do-not-contact. A surplus skip
     // trace routinely returns numbers on the federal registry or a litigator
     // list, and the flag beside the number was only ever a hint until here.
@@ -224,10 +241,9 @@ export class MessagesService {
     if (flag) {
       throw new Error(`That number is flagged ${flag} and cannot be texted`);
     }
-    // A person on a surplus case keeps their own footer clock. The lead's is
-    // the claimant's, and the first text to a son has to say who is writing
-    // and how to stop it even when the claimant already heard that.
-    const heirId = toNumber ? await this.leadPhones.heirIdForNumber(leadId, to).catch(() => null) : null;
+    // The lead's footer clock is the claimant's, and the first text to a son
+    // has to say who is writing and how to stop it even when the claimant
+    // already heard that.
     const heirFooter = heirId
       ? await this.prisma.surplusHeir.findUnique({ where: { id: heirId }, select: { complianceFooterSentAt: true } })
       : null;
@@ -1111,6 +1127,62 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
     return (m ? m[1] : from).trim().toLowerCase();
   }
 
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
+
+  /**
+   * Opt out everyone who holds this number: each lead whose own number it is
+   * (the claimant, the seller) and each person on a surplus case who holds
+   * it. One person can sit on many leads (an heir with sixteen probate
+   * properties), and a STOP silences all of them.
+   */
+  async optOutNumber(rawPhone: string, reason: string): Promise<{ changed: boolean; leads: number; heirs: number }> {
+    const phone = formatPhoneNumber(rawPhone || '');
+    if (!phone) return { changed: false, leads: 0, heirs: 0 };
+    const { leadIds, heirIds } = await this.leadPhones.findOptOutTargets(phone);
+    let changed = false;
+    for (const heirId of heirIds) {
+      try {
+        const r = await this.optOutService.optOutHeir(heirId, { source: 'text', reason });
+        changed = changed || r.changed;
+      } catch (err: any) {
+        this.logger.error(`Opt-out failed for case person ${heirId}: ${err.message}`);
+      }
+    }
+    for (const leadId of leadIds) {
+      try {
+        const r = await this.optOutService.optOutLead(leadId, { source: 'text', reason });
+        changed = changed || r.changed;
+      } catch (err: any) {
+        this.logger.error(`Opt-out failed for lead ${leadId}: ${err.message}`);
+      }
+    }
+    this.logger.log(`Opt-out (${reason}) from ${phone}: ${leadIds.length} lead(s), ${heirIds.length} case person(s)`);
+    return { changed, leads: leadIds.length, heirs: heirIds.length };
+  }
+
+  /**
+   * A START text. It undoes only opt-outs that came from a text; one a person
+   * set, a call logged or an email link made stays until a person clears it.
+   */
+  async optInNumber(rawPhone: string): Promise<void> {
+    const phone = formatPhoneNumber(rawPhone || '');
+    if (!phone) return;
+    const { leadIds, heirIds } = await this.leadPhones.findOptOutTargets(phone);
+    for (const leadId of leadIds) {
+      await this.optOutService.optInLead(leadId, { viaText: true }).catch((err) =>
+        this.logger.error(`Opt-in failed for lead ${leadId}: ${err.message}`),
+      );
+    }
+    for (const heirId of heirIds) {
+      await this.optOutService.optInHeir(heirId, { viaText: true }).catch((err) =>
+        this.logger.error(`Opt-in failed for case person ${heirId}: ${err.message}`),
+      );
+    }
+  }
+
   /**
    * Handle inbound message from Twilio webhook
    */
@@ -1168,42 +1240,71 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
       );
     }
 
-    // Check for opt-out
-    if (isOptOutMessage(body)) {
-      // A person on a surplus case opting out speaks for themselves, not the
-      // claimant: they are marked do not call and their drips end, and the
-      // lead stays reachable.
-      if (match.heirId) {
-        await this.prisma.surplusHeir.update({ where: { id: match.heirId }, data: { doNotCall: true } });
-        await this.campaignEnrollmentService.removeAllForHeir(match.heirId).catch((err) =>
-          this.logger.warn(`Could not end drips for case person ${match.heirId}: ${err.message}`),
-        );
-        this.logger.log(`Case person ${match.heirId} on lead ${lead.id} opted out`);
-      } else {
-        await this.prisma.lead.update({
-          where: { id: lead.id },
+    // Somebody asking us to stop: the carrier keyword, or wording such as
+    // "please stop texting me". Everyone holding the number goes through the
+    // one opt-out (a relative speaks only for themselves, the claimant only
+    // for the claimant). The reply is still saved so the thread shows what
+    // they said, but nothing answers it and it does not count as engagement.
+    if (isOptOutReply(body)) {
+      let { changed } = await this.optOutNumber(from, 'Reply asked us to stop');
+      if (!changed) {
+        // The number matched on the thread but not as anyone's own (a stored
+        // format the sweep missed). Opt out the person it matched.
+        const r = match.heirId
+          ? await this.optOutService.optOutHeir(match.heirId, { source: 'text', reason: 'Reply asked us to stop' })
+          : await this.optOutService.optOutLead(lead.id, { source: 'text', reason: 'Reply asked us to stop' });
+        changed = r.changed;
+      }
+      const pending = this.pendingResponseTimers.get(lead.id);
+      if (pending) {
+        clearTimeout(pending);
+        this.pendingResponseTimers.delete(lead.id);
+      }
+
+      const optOutMessage = await this.prisma.message.create({
+        data: {
+          leadId: lead.id,
+          direction: 'INBOUND',
+          status: 'RECEIVED',
+          body,
+          from,
+          to: data.To,
+          twilioSid: data.MessageSid,
+          sentAt: new Date(),
+          heirId: match.heirId ?? null,
+        },
+      });
+      await this.syncThreadSummary(lead.id, body, 'INBOUND');
+      await this.prisma.activity
+        .create({
           data: {
-            doNotContact: true,
-            unsubscribedAt: new Date(),
-            autoRespond: false,
+            leadId: lead.id,
+            type: 'MESSAGE_RECEIVED',
+            description: `Message received from ${from}`,
+            metadata: { body: body.substring(0, 100), optOut: true },
           },
-        });
+        })
+        .catch(() => undefined);
+      this.pushService.notifyNewMessage(lead, body).catch((err) =>
+        this.logger.error(`Inbound-message push failed for ${lead.id}: ${err.message}`),
+      );
 
-        this.logger.log(`Lead ${lead.id} opted out`);
+      // Twilio answers a bare carrier keyword itself and refuses our text to a
+      // number that has just sent one. Wider wording is not a carrier opt-out,
+      // so that one we confirm, once.
+      if (changed && !isCarrierStop(body)) {
+        try {
+          await this.smsProvider.sendSms(
+            data.From,
+            data.To,
+            `You have been unsubscribed from ${businessNameForLead(lead.source, (lead as any).organization?.name)}. You will not receive further messages.`,
+          );
+        } catch (err) {
+          this.logger.warn(`Could not send opt-out confirmation: ${err.message}`);
+        }
       }
 
-      // Send opt-out confirmation
-      try {
-        await this.smsProvider.sendSms(
-          data.From,
-          data.To,
-          `You have been unsubscribed from ${businessNameForLead(lead.source, (lead as any).organization?.name)}. You will not receive further messages.`,
-        );
-      } catch (err) {
-        this.logger.warn(`Could not send opt-out confirmation: ${err.message}`);
-      }
-
-      return { success: true, optOut: true };
+      return { success: true, optOut: true, messageId: optOutMessage.id, leadId: lead.id };
     }
 
     // Save message
@@ -1664,9 +1765,10 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
       select: {
         id: true,
         organizationId: true,
-        sellerEmail: true,
         propertyAddress: true,
         source: true,
+        doNotContact: true,
+        ...LEAD_EMAILS_SELECT,
       },
     });
     if (!lead) throw new NotFoundException('Lead not found');
@@ -1675,6 +1777,32 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
     // Reply → seller; forward → the provided recipient.
     const recipient = params.to?.trim() || lead.sellerEmail;
     if (!recipient) throw new BadRequestException('No recipient email address');
+
+    // The address says who is reading: a person on a surplus case has their own.
+    const onCase =
+      lead.source === 'SURPLUS'
+        ? await this.prisma.surplusHeir
+            .findFirst({
+              where: {
+                surplusDetail: { leadId: lead.id },
+                OR: [
+                  { email1: { equals: recipient, mode: 'insensitive' } },
+                  { email2: { equals: recipient, mode: 'insensitive' } },
+                ],
+              },
+              select: { id: true, name: true, doNotCall: true },
+            })
+            .catch(() => null)
+        : null;
+    // Whoever this reaches must not have opted out. A forward to somebody
+    // who is neither (a title company, an attorney) is not outreach.
+    if (onCase?.doNotCall) {
+      throw new BadRequestException(`${onCase.name} is marked do not contact and cannot be emailed`);
+    }
+    const claimantAddress = knownEmails(lead).some((e) => e.toLowerCase() === recipient.toLowerCase());
+    if (!onCase && claimantAddress && lead.doNotContact) {
+      throw new BadRequestException('This lead is marked Do Not Contact and cannot be emailed');
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -1694,19 +1822,6 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
       params.body?.trim() || (bodyHtml ? htmlToText(bodyHtml) : '');
     if (!bodyText && !bodyHtml) throw new BadRequestException('Empty message');
     if (lead.source === 'SURPLUS') {
-      // The address says who is reading: a person on the case has their own.
-      const onCase = await this.prisma.surplusHeir
-        .findFirst({
-          where: {
-            surplusDetail: { leadId: lead.id },
-            OR: [
-              { email1: { equals: recipient, mode: 'insensitive' } },
-              { email2: { equals: recipient, mode: 'insensitive' } },
-            ],
-          },
-          select: { id: true },
-        })
-        .catch(() => null);
       await this.holdIfDisclosing(lead.id, `${subject}\n${bodyText}`, onCase?.id || null);
     }
 

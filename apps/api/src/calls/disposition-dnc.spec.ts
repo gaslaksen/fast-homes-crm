@@ -54,6 +54,10 @@ function harness(toNumber: string, heirId: string | null = null, progress?: any,
     },
   } as any;
 
+  const optOut = {
+    optOutHeir: jest.fn().mockResolvedValue({ changed: true, enrollmentsEnded: 1, leadId: 'lead1' }),
+    optOutLead: jest.fn().mockResolvedValue({ changed: true, enrollmentsEnded: 1 }),
+  };
   const svc = new TwilioVoiceService(
     { get: () => undefined } as any,
     prisma,
@@ -63,8 +67,9 @@ function harness(toNumber: string, heirId: string | null = null, progress?: any,
     { record: async () => {} } as any,
     progress,
     numbers,
+    optOut as any,
   );
-  return { svc, writes };
+  return { svc, writes, optOut };
 }
 
 describe('TwilioVoiceService.setDisposition who answered', () => {
@@ -154,24 +159,22 @@ describe('TwilioVoiceService.setDisposition moves the four fields', () => {
 
 describe('TwilioVoiceService.setDisposition do not call', () => {
   it("opts out only the relative whose number was dialed", async () => {
-    const { svc, writes } = harness(SON_NUMBER);
-    await svc.setDisposition(CALL_SID, { disposition: 'Not Interested', outcome: SurplusCallOutcome.DO_NOT_CALL });
+    const { svc, writes, optOut } = harness(SON_NUMBER);
+    await svc.setDisposition(CALL_SID, { disposition: 'Not Interested', outcome: SurplusCallOutcome.DO_NOT_CALL }, 'u1');
 
+    expect(optOut.optOutHeir).toHaveBeenCalledWith('heir-son', expect.objectContaining({ source: 'call', userId: 'u1' }));
+    expect(optOut.optOutLead).not.toHaveBeenCalled();
     expect(writes.find((w) => w.model === 'lead')).toBeUndefined();
-    const heir = writes.find((w) => w.model === 'surplusHeir' && w.args.data?.doNotCall);
-    expect(heir?.args).toEqual({ where: { id: 'heir-son' }, data: { doNotCall: true } });
-    const drips = writes.find((w) => w.model === 'campaignEnrollment');
-    expect(drips?.args.where.heirId).toBe('heir-son');
-    expect(drips?.args.data.status).toBe('OPTED_OUT');
   });
 
-  it("still opts out the whole case on the claimant's own number", async () => {
-    const { svc, writes } = harness(CLAIMANT_NUMBER);
-    await svc.setDisposition(CALL_SID, { disposition: 'Not Interested', outcome: SurplusCallOutcome.DO_NOT_CALL });
+  it("opts out the claimant on the claimant's own number, through the one opt-out", async () => {
+    const { svc, optOut } = harness(CLAIMANT_NUMBER);
+    await svc.setDisposition(CALL_SID, { disposition: 'Not Interested', outcome: SurplusCallOutcome.DO_NOT_CALL }, 'u1');
 
-    const lead = writes.find((w) => w.model === 'lead');
-    expect(lead?.args.data).toEqual({ doNotContact: true, surplusDetail: { update: { doNotCall: true } } });
-    expect(writes.find((w) => w.model === 'surplusHeir')).toBeUndefined();
+    // The one opt-out sets both flags and ends the claimant's drips, which
+    // the old direct write left running.
+    expect(optOut.optOutLead).toHaveBeenCalledWith('lead1', expect.objectContaining({ source: 'call', userId: 'u1' }));
+    expect(optOut.optOutHeir).not.toHaveBeenCalled();
   });
 
   it('files a follow-up under the relative the call rang, in their name', async () => {
