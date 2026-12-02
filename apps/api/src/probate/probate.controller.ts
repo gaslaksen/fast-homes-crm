@@ -175,8 +175,8 @@ export class ProbateController {
     @Body() body: { workStatus?: string; doNotCall?: boolean },
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    return this.probate.updateContact(decodeURIComponent(contactKey), body, organizationId);
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    return this.probate.updateContact(decodeURIComponent(contactKey), body, organizationId, userId);
   }
 
   @Get(':id')
@@ -193,8 +193,8 @@ export class ProbateController {
     @Body() body: { workStatus?: string; doNotCall?: boolean; callNotes?: string },
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    const updated = await this.probate.update(id, body, organizationId);
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    const updated = await this.probate.update(id, body, organizationId, userId);
     if (!updated) throw new BadRequestException('Probate lead not found');
     return updated;
   }

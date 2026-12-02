@@ -228,9 +228,14 @@ export class LeadsController {
   }
 
   @Patch(':id')
-  async updateLead(@Param('id') id: string, @Body() body: any) {
+  async updateLead(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const { userId } = this.decodeToken(authHeader);
     try {
-      return await this.leadsService.updateLead(id, body);
+      return await this.leadsService.updateLead(id, body, userId);
     } catch (error) {
       console.error('Update lead error:', error);
       throw new HttpException(

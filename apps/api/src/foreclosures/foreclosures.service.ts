@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LeadSource, ForeclosureWorkStatus } from '@fast-homes/shared';
 import { ForeclosureLeadInput, ForeclosureListFilters } from './foreclosure.types';
@@ -43,7 +44,16 @@ export interface CreateForeclosureResult {
 export class ForeclosuresService {
   private readonly logger = new Logger(ForeclosuresService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
+  ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   /**
    * Idempotently create a foreclosure Lead + ForeclosureDetail from a
@@ -561,16 +571,16 @@ export class ForeclosuresService {
       email2?: string;
     },
     organizationId?: string,
+    userId?: string | null,
   ) {
     const lead = await this.prisma.lead.findFirst({
       where: { id, source: LeadSource.FORECLOSURE, ...(organizationId ? { organizationId } : {}) },
-      select: { id: true, foreclosureDetail: { select: { touchDays: true, touchWeek: true, touchCount: true } } },
+      select: { id: true, foreclosureDetail: { select: { touchDays: true, touchWeek: true, touchCount: true, doNotCall: true } } },
     });
     if (!lead) return null;
 
     const detailPatch: any = {};
     if (patch.workStatus !== undefined) detailPatch.workStatus = patch.workStatus;
-    if (patch.doNotCall !== undefined) detailPatch.doNotCall = patch.doNotCall;
     if (patch.callNotes !== undefined) detailPatch.callNotes = patch.callNotes;
 
     // Contact edits. phone1/email live on the Lead; the rest on the detail.
@@ -601,7 +611,6 @@ export class ForeclosuresService {
     if (patch.assignedToUserId !== undefined) leadPatch.assignedToUserId = patch.assignedToUserId;
     // Mirror DEAD work status onto the Lead status so it drops out of pipelines.
     if (patch.workStatus === 'DEAD') leadPatch.status = 'DEAD';
-    if (patch.doNotCall !== undefined) leadPatch.doNotContact = patch.doNotCall;
     if (patch.touchDays !== undefined) leadPatch.lastTouchedAt = new Date();
     if (patch.phone1 !== undefined) leadPatch.sellerPhone = cleanPhone(patch.phone1) || '';
     if (patch.email !== undefined) leadPatch.sellerEmail = patch.email || null;
@@ -618,6 +627,11 @@ export class ForeclosuresService {
         foreclosureDetail: { update: detailPatch },
       },
     });
+    // Do not call goes through the one opt-out, which marks the lead too and
+    // ends its drips. Only on a real change.
+    if (patch.doNotCall !== undefined && !!patch.doNotCall !== !!lead.foreclosureDetail?.doNotCall) {
+      await this.optOutService.setLeadByTeam(id, !!patch.doNotCall, userId);
+    }
 
     return this.get(id, organizationId);
   }

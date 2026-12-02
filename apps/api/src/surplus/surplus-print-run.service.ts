@@ -201,10 +201,11 @@ export function envelopesFor(row: any, now = new Date()): PlannedEnvelope[] {
     !last || now.getTime() - new Date(last.mailedAt).getTime() >= cadence * DAY;
 
   // The claimant. A dead claimant is not written to: the estate's letters
-  // go to the heirs, and those are the claim's letters.
+  // go to the heirs, and those are the claim's letters. Nor is one who opted
+  // out (the board's letterDue already says so; this is the backstop).
   const estate = !!row.isDeceased;
   const address = claimantAddress(row);
-  if (!estate && address) {
+  if (!estate && address && !row.doNotCall && !row.doNotContact) {
     const mine = lettersTo(null);
     if (!mine[0]?.returnedAt && dueSince(mine[0])) {
       const letterNumber = mine.length + 1;

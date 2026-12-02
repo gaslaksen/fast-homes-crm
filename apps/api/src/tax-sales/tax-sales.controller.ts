@@ -174,8 +174,8 @@ export class TaxSalesController {
     @Body() body: any,
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    const updated = await this.taxSales.update(id, body, organizationId);
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    const updated = await this.taxSales.update(id, body, organizationId, userId);
     if (!updated) throw new BadRequestException('Tax sale lead not found');
     return updated;
   }

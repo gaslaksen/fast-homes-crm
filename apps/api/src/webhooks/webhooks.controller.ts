@@ -18,6 +18,7 @@ import { LeadPhonesService } from '../phone-numbers/lead-phones.service';
 import { formatPhoneNumber, LeadSource } from '@fast-homes/shared';
 import { normalizeLeadAddressAsync } from './address-parser';
 import { Public } from '../auth/public.decorator';
+import { isCarrierStart, isCarrierStop } from '../opt-out/opt-out.util';
 
 @Controller('webhooks')
 export class WebhooksController {
@@ -573,11 +574,13 @@ export class WebhooksController {
 
       // Keep CRM compliance state in sync with Twilio's carrier-level opt-out
       // handling. Mark DNC BEFORE processing so the AI never auto-replies to a STOP.
-      const keyword = text.toUpperCase();
-      if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'].includes(keyword)) {
-        await this.markDoNotText(from, 'Twilio STOP reply');
-      } else if (['START', 'UNSTOP'].includes(keyword)) {
-        await this.unmarkDoNotText(from);
+      // Every lead and case person holding the number, not just the one the
+      // reply threads onto. Wider wording ("stop texting me") is caught inside
+      // handleInboundMessage.
+      if (isCarrierStop(text)) {
+        await this.messagesService.optOutNumber(from, 'Twilio STOP reply');
+      } else if (isCarrierStart(text)) {
+        await this.messagesService.optInNumber(from);
       }
 
       const result = await this.messagesService.handleInboundMessage({
@@ -693,11 +696,10 @@ export class WebhooksController {
 
     console.log('🧪 Simulating Twilio inbound SMS:', { from, text });
 
-    const keyword = text.toUpperCase();
-    if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'].includes(keyword)) {
-      await this.markDoNotText(from, 'Simulated STOP reply');
-    } else if (['START', 'UNSTOP'].includes(keyword)) {
-      await this.unmarkDoNotText(from);
+    if (isCarrierStop(text)) {
+      await this.messagesService.optOutNumber(from, 'Simulated STOP reply');
+    } else if (isCarrierStart(text)) {
+      await this.messagesService.optInNumber(from);
     }
 
     const result = await this.messagesService.handleInboundMessage({
@@ -759,80 +761,6 @@ export class WebhooksController {
   // set TWILIO_VALIDATE_WEBHOOKS=false to bypass for local testing.
   private verifyTwilioSignature(req: Request, params: Record<string, any>): boolean {
     return isTwilioRequestValid(req, params);
-  }
-
-  // ─── Helper: STOP / opt-out - mark all leads with this phone as DNT ───
-  // Matches secondary numbers too. We now text skip-traced numbers, so a STOP
-  // can arrive from a number that is not the lead's sellerPhone, and honouring
-  // it is not optional.
-  //
-  // A number held by a person on a surplus case (a son, a neighbor) opts out
-  // that person: they are marked do not call and their drips end. The
-  // claimant's lead is left reachable, because the son saying STOP is not the
-  // claimant saying it.
-  private async markDoNotText(rawPhone: string, reason: string) {
-    const phone = formatPhoneNumber(rawPhone || '');
-    if (!phone) return;
-
-    const { leadIds, heirIds } = await this.leadPhones.findOptOutTargets(phone);
-    if (heirIds.length) {
-      await this.leadsService['prisma'].surplusHeir.updateMany({
-        where: { id: { in: heirIds } },
-        data: { doNotCall: true },
-      });
-      for (const heirId of heirIds) {
-        try {
-          await this.campaignEnrollmentService.removeAllForHeir(heirId);
-        } catch (err: any) {
-          this.logger.error(`Failed to end campaign enrollments for case person ${heirId}: ${err.message}`);
-        }
-      }
-      console.log(`🚫 DNT (STOP): ${phone} - ${reason} (${heirIds.length} case person(s) marked do not call)`);
-    }
-    if (!leadIds.length) {
-      if (heirIds.length) return;
-      console.log(`🚫 DNT (STOP): ${phone} - ${reason} (no matching lead)`);
-      return;
-    }
-    // status: 'DNC' matters as well as the doNotContact flag, because the
-    // pipeline and list views filter on status. The old provider's dedicated
-    // DNC webhook set it; Twilio only gives us the STOP keyword, so we set it
-    // here or opted-out leads keep showing up as active.
-    await this.leadsService['prisma'].lead.updateMany({
-      where: { id: { in: leadIds } },
-      data: { doNotContact: true, unsubscribedAt: new Date(), status: 'DNC' },
-    });
-    for (const leadId of leadIds) {
-      try {
-        await this.campaignEnrollmentService.removeAllActive(leadId);
-      } catch (err: any) {
-        this.logger.error(`Failed to remove campaign enrollments for lead ${leadId}: ${err.message}`);
-      }
-      try {
-        await this.dripService.cancelByLeadId(leadId, reason);
-      } catch {
-        // Drip may not exist - fine
-      }
-    }
-    console.log(`🚫 DNT (STOP): ${phone} - ${reason} (cleaned ${leadIds.length} lead(s))`);
-  }
-
-  // ─── Helper: START / re-subscribe - clear DNT flag ───
-  // Only leads whose own number this is. A case person's START must not undo
-  // the claimant's STOP, and their do not call stays until a person clears it,
-  // since it may have been set by hand for another reason.
-  private async unmarkDoNotText(rawPhone: string) {
-    const phone = formatPhoneNumber(rawPhone || '');
-    if (!phone) return;
-
-    const { leadIds } = await this.leadPhones.findOptOutTargets(phone);
-    if (!leadIds.length) return;
-
-    await this.leadsService['prisma'].lead.updateMany({
-      where: { id: { in: leadIds } },
-      data: { doNotContact: false },
-    });
-    console.log(`✅ DNT removed (START): ${phone}`);
   }
 
   // ─── Helper: download inbound MMS photos and auto-trigger repair analysis ───

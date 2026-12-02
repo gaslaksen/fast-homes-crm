@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   LeadSource,
@@ -60,7 +61,16 @@ export interface CreateTaxSaleResult {
 export class TaxSalesService {
   private readonly logger = new Logger(TaxSalesService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
+  ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   // ─── Writing ──────────────────────────────────────────────────────────────
 
@@ -249,7 +259,7 @@ export class TaxSalesService {
    * the derived score, priority and equity are recomputed from the values that
    * were actually written rather than drifting behind them.
    */
-  async update(id: string, patch: any, organizationId?: string) {
+  async update(id: string, patch: any, organizationId?: string, userId?: string | null) {
     const lead = await this.prisma.lead.findFirst({
       where: {
         id,
@@ -344,7 +354,6 @@ export class TaxSalesService {
     }
 
     if (patch.workStatus === 'DEAD') leadPatch.status = 'DEAD';
-    if (patch.doNotCall !== undefined) leadPatch.doNotContact = patch.doNotCall;
 
     const merged = { ...d, ...detailPatch };
     const phonesNow = this.phonesOf(
@@ -379,6 +388,11 @@ export class TaxSalesService {
     if (detailPatch.assessedValue !== undefined) {
       leadPatch.taxAssessedValue = detailPatch.assessedValue;
     }
+    // The score above counted the new do not call; the flag itself is
+    // written by the one opt-out below.
+    const optOutChange =
+      patch.doNotCall !== undefined && !!patch.doNotCall !== !!d.doNotCall ? !!patch.doNotCall : null;
+    delete detailPatch.doNotCall;
 
     await this.prisma.lead.update({
       where: { id },
@@ -387,6 +401,9 @@ export class TaxSalesService {
         taxSaleDetail: { update: detailPatch },
       },
     });
+    // Do not call goes through the one opt-out, which marks the lead too and
+    // ends its drips. Only on a real change.
+    if (optOutChange !== null) await this.optOutService.setLeadByTeam(id, optOutChange, userId);
 
     return this.get(id, organizationId);
   }

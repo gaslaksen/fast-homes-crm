@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   LeadSource,
@@ -328,7 +329,14 @@ export class SurplusService {
     private documents: SurplusDocumentsService,
     private templates: SurplusTemplatesService,
     private progress?: SurplusProgressService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private optOut?: OptOutService,
   ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   // ─── Writing ──────────────────────────────────────────────────────────────
 
@@ -901,16 +909,25 @@ export class SurplusService {
       leadPatch.lastTouchedAt = new Date();
     }
 
-    if (patch.doNotCall !== undefined) leadPatch.doNotContact = patch.doNotCall;
-
     // Tier is cached so the board can sort and count without recomputing over
     // every row, so it has to be rewritten whenever an input to it moves.
     detailPatch.tier = tierOf({ ...d, ...detailPatch } as any);
+
+    // Do not call is written by the one opt-out, which also sets the lead's
+    // Do Not Contact, ends the claimant's drips and logs who did it. Only on
+    // a real change, so a form that resends the box cannot turn a STOP text
+    // into a person's opt-out (which a START could no longer undo).
+    const optOutChange =
+      patch.doNotCall !== undefined && !!patch.doNotCall !== !!d.doNotCall ? !!patch.doNotCall : null;
+    delete detailPatch.doNotCall;
 
     await this.prisma.lead.update({
       where: { id },
       data: { ...leadPatch, surplusDetail: { update: detailPatch } },
     });
+    if (optOutChange !== null) {
+      await this.optOutService.setLeadByTeam(id, optOutChange, userId);
+    }
 
     // IDI matches on the name, so a miss under the wrong one says nothing
     // about the address. Those go back to untried for the next batch.

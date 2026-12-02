@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from './mailer.service';
 import { Brand, DEFAULT_BRAND, brandForLeadSource } from '../common/company.constants';
 import { Public } from '../auth/public.decorator';
+import { OptOutService } from '../opt-out/opt-out.service';
 
 /**
  * Public (no auth) endpoints that honor the `List-Unsubscribe` /
@@ -22,8 +23,9 @@ import { Public } from '../auth/public.decorator';
  *                                       returns a small HTML confirmation page
  * POST /email/unsubscribe?token=...  — one-click; returns 200 JSON
  *
- * Both share the same idempotent opt-out: set Lead.doNotContact = true and
- * move all ACTIVE/PAUSED campaign enrollments for that lead to OPTED_OUT.
+ * Both share the same idempotent opt-out through OptOutService: the person
+ * the link names (the claimant, or one person on a surplus case) is opted out
+ * and their drips end.
  */
 @Public()
 @Controller('email/unsubscribe')
@@ -33,6 +35,7 @@ export class EmailUnsubscribeController {
   constructor(
     private prisma: PrismaService,
     private mailerService: MailerService,
+    private optOut: OptOutService,
   ) {}
 
   @Get()
@@ -73,42 +76,25 @@ export class EmailUnsubscribeController {
     const brand = brandForLeadSource(lead.source);
 
     // A person on a surplus case (a son, a neighbor) unsubscribes themselves.
-    // Their drips end and they are marked do not call; the claimant's
-    // enrollments and the lead are left as they were.
+    // The claimant's opt-out is likewise the claimant's alone: everyone else
+    // on the case stays reachable. Both go through the one opt-out, so the
+    // file is marked too and letters and call queues stop with the drips.
     if (heirId) {
       const heir = await this.prisma.surplusHeir.findFirst({
         where: { id: heirId, surplusDetail: { leadId } },
         select: { id: true },
       });
       if (heir) {
-        await this.prisma.surplusHeir.update({ where: { id: heir.id }, data: { doNotCall: true } });
-        const ended = await this.prisma.campaignEnrollment.updateMany({
-          where: { heirId: heir.id, status: { in: ['ACTIVE', 'PAUSED'] } },
-          data: { status: 'OPTED_OUT' },
-        });
-        this.logger.log(`📭 Unsubscribed case person ${heir.id} on lead ${leadId}: ${ended.count} enrollment(s) opted out`);
-        return {
-          ok: true,
-          message: "You've been unsubscribed. We won't contact you again.",
-          brand,
-        };
+        await this.optOut.optOutHeir(heir.id, { source: 'email', reason: 'Email unsubscribe link' });
+        return { ok: true, message: "You've been unsubscribed. We won't contact you again.", brand };
       }
       // The person was removed from the case since the email went out. Fall
       // through and honour the click against the lead, the safe direction.
     }
 
-    await this.prisma.lead.update({
-      where: { id: leadId },
-      data: { doNotContact: true },
-    });
-    const enrollments = await this.prisma.campaignEnrollment.updateMany({
-      where: { leadId, status: { in: ['ACTIVE', 'PAUSED'] } },
-      data: { status: 'OPTED_OUT' },
-    });
-
+    const result = await this.optOut.optOutLead(leadId, { source: 'email', reason: 'Email unsubscribe link' });
     this.logger.log(
-      `📭 Unsubscribed lead ${leadId} (${lead.sellerEmail || 'no email'}) — ` +
-        `${enrollments.count} enrollment(s) opted out`,
+      `📭 Unsubscribed lead ${leadId} (${lead.sellerEmail || 'no email'}): ${result.enrollmentsEnded} enrollment(s) opted out`,
     );
 
     return {

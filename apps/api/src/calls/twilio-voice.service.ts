@@ -2,6 +2,7 @@ import { Injectable, Logger, forwardRef, Inject, BadRequestException } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import Twilio from 'twilio';
+import { OptOutService } from '../opt-out/opt-out.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CallsService } from './calls.service';
 import {
@@ -127,7 +128,14 @@ export class TwilioVoiceService {
     private readonly progress?: SurplusProgressService,
     /** Moves a number to the person who actually answered it. */
     private readonly numbers?: SurplusNumbersService,
+    /** The one opt-out. Optional only so specs can build the service bare. */
+    private readonly optOut?: OptOutService,
   ) {}
+
+  private get optOutService(): OptOutService {
+    if (!this.optOut) throw new Error('OptOutService is not available');
+    return this.optOut;
+  }
 
   /**
    * Public base URL Twilio uses to reach our callbacks. Prefer API_URL, fall
@@ -1420,19 +1428,12 @@ export class TwilioVoiceService {
     // person, the same as their STOP does: the son asking not to be called is
     // not the claimant asking it.
     const heirId = detail && outcome === SurplusCallOutcome.DO_NOT_CALL ? personId : null;
+    // Both go through the one opt-out, so the claimant's drips end too (they
+    // used to keep running after a Do not call on the phone).
     if (heirId) {
-      await this.prisma.surplusHeir.update({ where: { id: heirId }, data: { doNotCall: true } });
-      // Mirrors CampaignEnrollmentService.removeAllForHeir, which this module
-      // does not import.
-      await this.prisma.campaignEnrollment.updateMany({
-        where: { heirId, status: { notIn: ['REMOVED', 'COMPLETED', 'OPTED_OUT'] } },
-        data: { status: 'OPTED_OUT', nextSendAt: null },
-      });
-    } else if (detail && outcome === SurplusCallOutcome.DO_NOT_CALL && !detail.doNotCall) {
-      await this.prisma.lead.update({
-        where: { id: lead.id },
-        data: { doNotContact: true, surplusDetail: { update: { doNotCall: true } } },
-      });
+      await this.optOutService.optOutHeir(heirId, { source: 'call', reason: 'Do not call call outcome', userId });
+    } else if (detail && outcome === SurplusCallOutcome.DO_NOT_CALL) {
+      await this.optOutService.optOutLead(lead.id, { source: 'call', reason: 'Do not call call outcome', userId });
     } else if (detail && outcome && surplusCallConnected(outcome)) {
       // Somebody on the case picked up: a New case is Contacted, and the
       // letter follow-up waiting on that person is done. A "no" from the
