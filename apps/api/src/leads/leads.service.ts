@@ -881,6 +881,47 @@ export class LeadsService {
   /**
    * Update lead
    */
+  /**
+   * Stop all automated sends on a lead, or let them go again. While stopped,
+   * nothing automated reaches anybody on it: AI replies, the CAMP drip,
+   * campaign texts and emails, AI calls. A person can still send by hand.
+   * Drip rows keep their place and carry on when it is turned off.
+   */
+  async setSendsHeld(leadId: string, stopped: boolean, userId?: string, organizationId?: string) {
+    const lead = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { id: true, organizationId: true, sendsHeldAt: true },
+    });
+    if (!lead || (organizationId && lead.organizationId && lead.organizationId !== organizationId)) {
+      throw new NotFoundException('Lead not found');
+    }
+    if (!!lead.sendsHeldAt === stopped) {
+      return this.prisma.lead.findUnique({
+        where: { id: leadId },
+        select: { id: true, sendsHeldAt: true, sendsHeldById: true },
+      });
+    }
+    const updated = await this.prisma.lead.update({
+      where: { id: leadId },
+      data: stopped
+        ? { sendsHeldAt: new Date(), sendsHeldById: userId ?? null }
+        : { sendsHeldAt: null, sendsHeldById: null },
+      select: { id: true, sendsHeldAt: true, sendsHeldById: true },
+    });
+    await this.prisma.activity
+      .create({
+        data: {
+          leadId,
+          userId: userId ?? null,
+          type: stopped ? 'AUTOMATED_SENDS_STOPPED' : 'AUTOMATED_SENDS_RESUMED',
+          description: stopped ? 'Stopped all automated sends' : 'Turned automated sends back on',
+        },
+      })
+      .catch((err) => this.logger.warn(`Could not log the sends switch for ${leadId}: ${err.message}`));
+    this.logger.log(`Automated sends ${stopped ? 'stopped' : 'resumed'} on lead ${leadId} by ${userId ?? 'unknown'}`);
+    return updated;
+  }
+
   async updateLead(id: string, data: {
     status?: LeadStatus;
     propertyType?: string;

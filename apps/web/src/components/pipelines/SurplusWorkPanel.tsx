@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import CommunicationsTimeline from '@/components/communications/CommunicationsTimeline';
+import AutomatedSendsSwitch from '@/components/communications/AutomatedSendsSwitch';
 import MessageComposer, { type EmailAction } from '@/components/communications/MessageComposer';
 import NotesPanel from '@/components/communications/NotesPanel';
 import type { NoteItem, ThreadPerson, TimelineItem } from '@/components/communications/types';
@@ -2886,6 +2887,14 @@ export default function SurplusWorkPanel({
 
           {tab === 'activity' && (
             <div>
+              {fullLead?.id === lead.id && (
+                <AutomatedSendsSwitch
+                  key={lead.id}
+                  leadId={lead.id}
+                  sendsHeldAt={fullLead.sendsHeldAt}
+                  onChange={(sendsHeldAt) => setFullLead((prev: any) => (prev?.id === lead.id ? { ...prev, sendsHeldAt } : prev))}
+                />
+              )}
               {comms.timeline.length === 0 && (
                 <div style={{ color: 'var(--faint)', fontSize: 13, padding: '8px 0 16px' }}>
                   No messages yet with {lead.claimant}.

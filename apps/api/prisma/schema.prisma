@@ -304,6 +304,13 @@ model Lead {
   /// The first text to a new lead, held because the lead arrived outside
   /// 9 AM to 8 PM in their own time. A cron sends it then (LeadsService).
   outreachDueAt     DateTime?
+  /// Stop all automated sends: while set, nothing automated goes to anybody
+  /// on this lead (AI replies, drips, campaign texts and emails, AI calls).
+  /// A person can still send by hand. Separate from autoRespond, which only
+  /// governs AI replies and starts off on foreclosure and probate leads whose
+  /// drips are meant to run.
+  sendsHeldAt       DateTime?
+  sendsHeldById     String?
   autoRespond       Boolean  @default(true)
   autoResponseCount Int      @default(0)
   autoResponseDate  DateTime?
@@ -1392,12 +1399,17 @@ model Message {
   // not guaranteed unique, and simulated/blocked sends reuse synthetic ids.
   twilioSid   String?
   sentByUserId String?  // agent who manually sent an outbound text; null = AI/system/inbound
+  /// What sent an outbound text nobody typed: 'drip' (a campaign or the CAMP
+  /// drip) or 'ai'. Null on inbound, on a person's send and on older rows.
+  source       String?
   sentAt      DateTime?
   deliveredAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([heirId])
+  /// The duplicate guard: recent texts to one number.
+  @@index([to, createdAt])
   @@map("messages")
 }
 

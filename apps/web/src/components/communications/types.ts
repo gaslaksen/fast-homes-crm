@@ -2,6 +2,7 @@ export type Actor =
   | { type: 'user'; name: string; avatarUrl: string | null }
   | { type: 'seller'; name: string }
   | { type: 'ai'; name: string }
+  | { type: 'drip'; name: string }
   | { type: 'system'; name: string };
 
 /**
@@ -35,6 +36,8 @@ export type TimelineItem =
         sellerNumber?: string | null;
         /** False when it is one of the skip-traced numbers, not Lead.sellerPhone. */
         onPrimaryNumber?: boolean;
+        /** FAILED means it never reached the person. */
+        status?: string | null;
       };
     }
   | {

@@ -64,6 +64,10 @@ export class CallsService {
           this.logger.log(`🚫 Lead ${leadId} is DNC — skipping scheduled call`);
           return;
         }
+        if (lead.sendsHeldAt) {
+          this.logger.log(`Lead ${leadId} has automated sends stopped, skipping scheduled AI call`);
+          return;
+        }
         // Recipient-local send hours: an AI call outside 9 AM to 8 PM their
         // time waits for their morning. A timer, like the original delay, so a
         // deploy overnight drops it rather than calling at the wrong hour.

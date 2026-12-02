@@ -51,6 +51,7 @@ describe('drip steps', () => {
     const prisma: any = {
       surplusDetail: { findUnique: jest.fn(async () => ({ heldAt: null, holdReason: null })) },
       surplusHeir: { findUnique: jest.fn(async () => null) },
+      lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) },
     };
     const messages = { sendMessage: jest.fn(async (...a: any[]) => { texts.push(a); return { id: 'm-1' }; }) };
     const sendHours = hoursFor({

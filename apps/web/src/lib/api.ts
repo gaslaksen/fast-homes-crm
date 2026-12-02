@@ -82,6 +82,9 @@ export const leadsAPI = {
   upsertContract: (id: string, data: any) => api.post(`/leads/${id}/contract`, data),
   toggleAutoRespond: (id: string, autoRespond: boolean) =>
     api.patch(`/leads/${id}/auto-respond`, { autoRespond }),
+  /** Stop every automated send on a lead (AI, drips, campaigns), or turn them back on. */
+  setAutomatedSends: (id: string, stopped: boolean) =>
+    api.patch(`/leads/${id}/automated-sends`, { stopped }),
   refreshPropertyDetails: (id: string) =>
     api.post(`/leads/${id}/property-details/refresh`),
   // Promote a skip-traced number to primary, so drip and the AI use it too

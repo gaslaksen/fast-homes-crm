@@ -10,6 +10,7 @@ function build(held: { heldAt: Date | null; holdReason: string | null } | null) 
   const prisma: any = {
     surplusDetail: { findUnique: jest.fn(async () => held) },
     surplusHeir: { findUnique: jest.fn(async () => null) },
+    lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) },
   };
   const svc = new CampaignExecutionService(
     prisma,
