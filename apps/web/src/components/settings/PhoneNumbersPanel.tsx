@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { settingsAPI } from '@/lib/api';
+import { companiesAPI, settingsAPI } from '@/lib/api';
 import { formatPhoneDisplay } from '@/lib/format';
 
 interface PhoneNumber {
@@ -12,6 +12,13 @@ interface PhoneNumber {
   voiceEnabled: boolean;
   isDefault: boolean;
   active: boolean;
+  /** The company this number texts and calls for; null when not set. */
+  brandId?: string | null;
+}
+
+interface Company {
+  id: string;
+  name: string;
 }
 
 const pretty = (raw: string) => (raw ? formatPhoneDisplay(raw) : '');
@@ -22,6 +29,12 @@ const pretty = (raw: string) => (raw ? formatPhoneDisplay(raw) : '');
  * One list drives both the dialer's "Calling From" picker and the SMS
  * composer's "From" picker. Adding a number here does not buy it from Twilio;
  * it has to already exist on the account, with its webhooks pointed at this API.
+ *
+ * Each number also says which company it belongs to. A surplus case texts
+ * only from Dig Deeper numbers and everything else from Quick Cash's, and a
+ * call or text to a number is matched to that company's leads first. A
+ * number left "Not set" counts as Dig Deeper only if it is Dig Deeper's
+ * published number.
  */
 export default function PhoneNumbersPanel() {
   const [numbers, setNumbers] = useState<PhoneNumber[]>([]);
@@ -32,6 +45,9 @@ export default function PhoneNumbersPanel() {
   const [adding, setAdding] = useState(false);
   const [newNumber, setNewNumber] = useState('');
   const [newLabel, setNewLabel] = useState('');
+  // Each company texts under its own carrier registration, so a number has
+  // to say which company it belongs to. Only asked when there is a choice.
+  const [companies, setCompanies] = useState<Company[]>([]);
 
   const load = async () => {
     try {
@@ -46,6 +62,10 @@ export default function PhoneNumbersPanel() {
 
   useEffect(() => {
     load();
+    companiesAPI
+      .list()
+      .then((res) => setCompanies((res.data || []).map((c: any) => ({ id: c.id, name: c.name }))))
+      .catch(() => setCompanies([]));
   }, []);
 
   const patch = async (id: string, data: Partial<PhoneNumber>) => {
@@ -101,10 +121,12 @@ export default function PhoneNumbersPanel() {
     <div className="card max-w-2xl mt-6">
       <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">Phone Numbers</h3>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-5">
-        The numbers you can call and text from. Each company texts only from its own numbers:
-        surplus leads from D.I.G. Deeper&apos;s (904) 595-9620, everyone else from the Quick Cash
-        numbers, because each has its own carrier registration. Within that, a reply goes out from
-        the number the contact already knows, and the default is used for a new lead.
+        The numbers you can call and text from. Each company texts only from its own numbers,
+        because each has its own carrier registration: surplus leads from D.I.G. Deeper&apos;s,
+        everyone else from Quick Cash&apos;s. Set each number&apos;s company below. A number left
+        &ldquo;Not set&rdquo; counts as D.I.G. Deeper only if it is (904) 595-9620. Within that, a
+        reply goes out from the number the contact already knows, and the default is used for a
+        new lead.
       </p>
 
       {numbers.length === 0 && (
@@ -145,6 +167,22 @@ export default function PhoneNumbersPanel() {
                   onBlur={(e) => patch(n.id, { label: e.target.value })}
                   className="mt-1 text-xs text-gray-500 dark:text-gray-400 bg-transparent border-b border-transparent hover:border-gray-200 dark:hover:border-gray-700 focus:border-teal-400 outline-none"
                 />
+                {companies.length > 1 && (
+                  <label className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    Company
+                    <select
+                      value={n.brandId || ''}
+                      disabled={busyId === n.id}
+                      onChange={(e) => patch(n.id, { brandId: e.target.value || null })}
+                      className="text-xs border border-gray-200 dark:border-gray-700 rounded px-1.5 py-0.5 dark:bg-gray-800 dark:text-gray-100"
+                    >
+                      <option value="">Not set</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
 
               <div className="flex items-center gap-3 shrink-0 pt-0.5">

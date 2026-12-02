@@ -2953,6 +2953,8 @@ export default function SurplusWorkPanel({
                 composeIntent={composeIntent}
                 surplusCase
                 knownEmails={lead.emails}
+                // Whose conversation is showing decides the default To.
+                person={personFilter === 'all' ? null : personFilter}
                 onSent={() => {
                   loadComms();
                   onChanged();

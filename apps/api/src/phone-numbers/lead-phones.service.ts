@@ -1,13 +1,19 @@
 import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { numberKey, toE164, prettyNumber } from './phone-numbers.service';
-import { Brand, DIG_DEEPER_BRAND, brandForLeadSource, brandForNumber } from '../common/company.constants';
+import { SURPLUS_PERSON_ROLE_LABEL } from '@fast-homes/shared';
+import { numberBrandKey, numberKey, toE164, prettyNumber } from './phone-numbers.service';
+import { BRANDS, Brand, DIG_DEEPER_BRAND, brandForLeadSource } from '../common/company.constants';
 import { claimantContacts, contactStampPatch } from '../surplus/surplus-contact-stamp.util';
 
 /**
  * One number we hold for a seller. This is the other side of PhoneNumbersService:
  * that one owns the numbers we send *from*, this one the numbers we send *to*.
  */
+/** A case person's role as the picker shows it. */
+function roleLabel(role?: string | null): string {
+  return (SURPLUS_PERSON_ROLE_LABEL as Record<string, string>)[role || ''] || 'Heir';
+}
+
 export interface LeadPhone {
   /** E.164, ready to hand to the carrier. */
   number: string;
@@ -39,6 +45,15 @@ export interface LeadPhone {
    * claimant, so a send can keep that person's own compliance footer clock.
    */
   heirId?: string | null;
+  /** That person's name, when the number is a person's on a surplus case. */
+  personName?: string | null;
+  /**
+   * Why a text to this number would be refused or should not be sent, in
+   * words for the picker, or null when it is clear: flagged on a registry, a
+   * bad number, a claimant who opted out or is deceased. The composer never
+   * preselects one and does not let it be picked.
+   */
+  blocked?: string | null;
 }
 
 /**
@@ -179,6 +194,7 @@ export class LeadPhonesService {
       where: { id: leadId },
       select: {
         sellerPhone: true,
+        doNotContact: true,
         foreclosureDetail: {
           select: {
             phone1Type: true,
@@ -199,6 +215,7 @@ export class LeadPhonesService {
         // number, and there never was.
         surplusDetail: {
           select: {
+            deceased: true,
             phone1Type: true, phone1Dnc: true,
             phone2: true, phone2Type: true, phone2Dnc: true,
             phone3: true, phone3Type: true, phone3Dnc: true,
@@ -209,7 +226,7 @@ export class LeadPhonesService {
             // rejects any recipient that is not on the lead's own list.
             heirs: {
               select: {
-                id: true, name: true, deceased: true, doNotCall: true,
+                id: true, name: true, role: true, deceased: true, doNotCall: true,
                 phone1: true, phone1Type: true, phone1Dnc: true,
                 phone2: true, phone2Type: true, phone2Dnc: true,
                 phone3: true, phone3Type: true, phone3Dnc: true,
@@ -243,7 +260,14 @@ export class LeadPhonesService {
       badPhonesOf(lead.badContacts).map((n) => numberKey(toE164(n) || n)),
     );
 
-    const raw: { value: string | null; label: string; type: string | null; dnc: string | null; heirId?: string }[] = [
+    const raw: {
+      value: string | null;
+      label: string;
+      type: string | null;
+      dnc: string | null;
+      heirId?: string;
+      personName?: string;
+    }[] = [
       {
         value: lead.sellerPhone,
         label: 'Primary',
@@ -282,11 +306,13 @@ export class LeadPhonesService {
         raw.push({
           value: num,
           // Named, because on an estate lead the picker is otherwise a list of
-          // numbers with no way to tell which heir is which.
-          label: `Heir: ${h.name}`,
+          // numbers with no way to tell who is who. By their role: a neighbor
+          // labelled "Heir" reads as somebody entitled to the money.
+          label: `${roleLabel(h.role)}: ${h.name}`,
           type: (h as any)[`phone${i}Type`] ?? null,
           dnc: (h as any)[`phone${i}Dnc`] ?? null,
           heirId: h.id,
+          personName: h.name,
         });
       }
     }
@@ -299,14 +325,27 @@ export class LeadPhonesService {
       const key = numberKey(e164);
       if (seen.has(key)) continue;
       seen.add(key);
+      const bad = badKeys.has(key);
+      // The claimant's own numbers are blocked by the claimant's opt-out or
+      // death; a person's never are (their own keep them off the list).
+      const blocked = r.dnc
+        ? `Flagged ${r.dnc}`
+        : bad
+          ? 'Bad number'
+          : !r.heirId && lead.doNotContact
+            ? 'Opted out'
+            : !r.heirId && s?.deceased
+              ? 'Claimant deceased'
+              : null;
       out.push({
         number: e164,
         label: r.label,
         type: r.type,
         isPrimary: r.label === 'Primary',
         dnc: r.dnc,
-        bad: badKeys.has(key),
-        ...(r.heirId ? { heirId: r.heirId } : {}),
+        bad,
+        blocked,
+        ...(r.heirId ? { heirId: r.heirId, personName: r.personName ?? null } : {}),
       });
     }
     return out;
@@ -440,17 +479,46 @@ export class LeadPhonesService {
   async selectedToFor(leadId: string): Promise<string> {
     const numbers = await this.listForLead(leadId);
     if (!numbers.length) return '';
+    // An automatic reply goes to whoever just texted, but never to a number
+    // that is flagged, bad or opted out.
+    const usable = numbers.filter((n) => !n.blocked);
+    const replied = await this.lastRepliedFrom(leadId, usable);
+    return (replied || usable[0] || numbers[0]).number;
+  }
 
-    const lastInbound = await this.prisma.message.findFirst({
+  /**
+   * The number the composer preselects, for the person whose conversation is
+   * showing: 'claimant', a case person's id, or nothing (Everyone).
+   *
+   * Only that person's own numbers, the one they last replied from first,
+   * and never a blocked one. Everyone means the claimant. When that person
+   * has nothing textable the answer is blank and somebody picks, rather than
+   * the text quietly going to whoever replied last (Geoff, 2026-12-02). It
+   * used to default to the last number that texted in from anyone, so once a
+   * son replied the claimant's own thread defaulted to the son.
+   */
+  async defaultToFor(leadId: string, person?: string | null): Promise<string> {
+    const numbers = (await this.listForLead(leadId)).filter((n) => !n.blocked);
+    const heirId = person && person !== 'claimant' && person !== 'all' ? person : null;
+    const pool = numbers.filter((n) => (heirId ? n.heirId === heirId : !n.heirId));
+    if (!pool.length) return '';
+    return ((await this.lastRepliedFrom(leadId, pool)) || pool[0]).number;
+  }
+
+  /** The newest of `pool` that texted in on this lead, if any did recently. */
+  private async lastRepliedFrom(leadId: string, pool: LeadPhone[]): Promise<LeadPhone | null> {
+    if (!pool.length) return null;
+    const recent = await this.prisma.message.findMany({
       where: { leadId, direction: 'INBOUND' },
       orderBy: { createdAt: 'desc' },
       select: { from: true },
+      take: 25,
     });
-    const replied =
-      lastInbound?.from &&
-      numbers.find((n) => numberKey(n.number) === numberKey(lastInbound.from));
-
-    return (replied || numbers[0]).number;
+    for (const m of recent) {
+      const hit = m.from && pool.find((n) => numberKey(n.number) === numberKey(m.from as string));
+      if (hit) return hit;
+    }
+    return null;
   }
 
   /**
@@ -478,11 +546,30 @@ export class LeadPhonesService {
     if (ten.length !== 10) return null;
 
     if (numberKey(dialled || '').length === 10) {
-      const brand = brandForNumber(dialled);
+      const brand = await this.brandOfOurNumber(dialled as string);
       const inBrand = (await this.matchByPhone(ten, brand, true)) || (await this.matchByPhone(ten, brand, false));
       if (inBrand || brand.key === DIG_DEEPER_BRAND.key) return inBrand;
     }
     return (await this.matchByPhone(ten, undefined, true)) || this.matchByPhone(ten, undefined, false);
+  }
+
+  /**
+   * The company one of our numbers belongs to: as assigned in Settings, else
+   * by the published-number rule. Never throws; a failed lookup uses the rule.
+   */
+  private async brandOfOurNumber(dialled: string): Promise<Brand> {
+    const ten = numberKey(dialled);
+    let brandKey: string | null = null;
+    try {
+      const row = await this.prisma.phoneNumber.findFirst({
+        where: { number: { in: [`+1${ten}`, ten, `1${ten}`] } },
+        select: { brand: { select: { key: true } } },
+      });
+      brandKey = row?.brand?.key ?? null;
+    } catch (err: any) {
+      this.logger.warn(`Company lookup for ${dialled} failed, using the published-number rule: ${err?.message || err}`);
+    }
+    return BRANDS[numberBrandKey({ number: dialled, brandKey })];
   }
 
   /**

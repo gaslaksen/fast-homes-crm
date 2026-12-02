@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { Brand, brandForLeadSource, brandForNumber } from '../common/company.constants';
+import { BRANDS, Brand, BrandKey, brandForLeadSource, brandForNumber } from '../common/company.constants';
 
 export interface SendingNumber {
   id: string;
@@ -12,6 +12,23 @@ export interface SendingNumber {
   isDefault: boolean;
   active: boolean;
   sortOrder: number;
+  /** The company this number is assigned to in Settings, or null. */
+  brandId: string | null;
+  /** That company's key ('qchb' | 'digdeeper'), or null when unassigned. */
+  brandKey: string | null;
+}
+
+/**
+ * Which company a sending number belongs to: the one it is assigned to in
+ * Settings > Phone Numbers, else (unassigned) the published-number rule in
+ * brandForNumber, which knows only each company's one published number.
+ * Each company texts under its own A2P campaign, so this decides which
+ * leads may be texted from the number and which leads a call or text to it
+ * is matched against first.
+ */
+export function numberBrandKey(n: { number: string; brandKey?: string | null }): BrandKey {
+  if (n.brandKey && n.brandKey in BRANDS) return n.brandKey as BrandKey;
+  return brandForNumber(n.number).key;
 }
 
 /** Last 10 digits, so +17045299523 / 7045299523 / (704) 529-9523 all match. */
@@ -70,6 +87,7 @@ export class PhoneNumbersService {
           ...(opts?.channel === 'voice' ? { voiceEnabled: true } : {}),
         },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        include: { brand: { select: { key: true } } },
       });
     } catch (err: any) {
       this.logger.error(`Phone number lookup failed, falling back to env: ${err.message}`);
@@ -84,6 +102,8 @@ export class PhoneNumbersService {
       isDefault: r.isDefault,
       active: r.active,
       sortOrder: r.sortOrder,
+      brandId: r.brandId ?? null,
+      brandKey: r.brand?.key ?? null,
     }));
   }
 
@@ -193,7 +213,7 @@ export class PhoneNumbersService {
       this.list({ channel: 'sms' }),
     ]);
     const brand = brandForLeadSource(source);
-    return { brand, numbers: list.filter((n) => brandForNumber(n.number).key === brand.key) };
+    return { brand, numbers: list.filter((n) => numberBrandKey(n) === brand.key) };
   }
 
   /** Never throws, like list(): a failed lookup reads as a Quick Cash lead. */
@@ -236,12 +256,21 @@ export class PhoneNumbersService {
 
   // ── CRUD, backing Settings > Phone Numbers ───────────────────────────────
 
+  /** A company id from the client, checked to exist. Blank means unassigned. */
+  private async checkedBrandId(brandId?: string | null): Promise<string | null> {
+    if (!brandId) return null;
+    const brand = await this.prisma.brand.findUnique({ where: { id: brandId }, select: { id: true } });
+    if (!brand) throw new BadRequestException('That company does not exist');
+    return brand.id;
+  }
+
   async create(input: {
     number: string;
     label?: string;
     smsEnabled?: boolean;
     voiceEnabled?: boolean;
     isDefault?: boolean;
+    brandId?: string | null;
   }): Promise<SendingNumber> {
     const e164 = toE164(input.number);
     if (!e164) throw new BadRequestException('Enter a valid US phone number');
@@ -259,6 +288,7 @@ export class PhoneNumbersService {
         // First number added is the default by definition, otherwise honour the flag.
         isDefault: count === 0 ? true : !!input.isDefault,
         sortOrder: count,
+        brandId: await this.checkedBrandId(input.brandId),
       },
     });
     if (row.isDefault) await this.clearOtherDefaults(row.id);
@@ -274,6 +304,7 @@ export class PhoneNumbersService {
       isDefault: boolean;
       active: boolean;
       sortOrder: number;
+      brandId: string | null;
     }>,
   ): Promise<SendingNumber> {
     const existing = await this.prisma.phoneNumber.findUnique({ where: { id } });
@@ -286,6 +317,7 @@ export class PhoneNumbersService {
     if (patch.active !== undefined) data.active = !!patch.active;
     if (patch.sortOrder !== undefined) data.sortOrder = Number(patch.sortOrder) || 0;
     if (patch.isDefault !== undefined) data.isDefault = !!patch.isDefault;
+    if (patch.brandId !== undefined) data.brandId = await this.checkedBrandId(patch.brandId);
 
     // Deactivating or un-defaulting the default would leave nothing to fall
     // back to, so refuse rather than silently sending from an arbitrary number.
