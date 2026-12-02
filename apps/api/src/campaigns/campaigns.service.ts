@@ -2,6 +2,12 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { toE164 } from '../phone-numbers/phone-numbers.service';
 import { planStepMerge } from './campaign-step-merge.util';
+import { CAMPAIGN_REVISIONS_KEPT, snapshotStep, stepsDiffer } from './campaign-revisions.util';
+
+/** Who made an edit, for the version history. */
+export interface CampaignActor {
+  userId?: string;
+}
 
 /**
  * Gap between the overdue sends a campaign releases when it is switched back
@@ -106,6 +112,20 @@ export class CampaignsService {
     return campaign;
   }
 
+  /** The campaign's id and on/off state, or 404 when it is not this account's. */
+  async assertOwned(id: string, organizationId?: string) {
+    return this.findOwned(id, organizationId);
+  }
+
+  private async actorName(actor?: CampaignActor): Promise<string | null> {
+    if (!actor?.userId) return null;
+    const user = await this.prisma.user.findUnique({
+      where: { id: actor.userId },
+      select: { firstName: true, lastName: true },
+    });
+    return user ? `${user.firstName} ${user.lastName}`.trim() : null;
+  }
+
   async createCampaign(dto: CreateCampaignDto, organizationId?: string) {
     const steps = dto.steps ?? [];
     const fromNumber = this.normalizeFromNumber(dto.fromNumber);
@@ -142,9 +162,18 @@ export class CampaignsService {
    * controller resyncs the enrolled leads only then. A wording-only edit
    * leaves every send time exactly where it was: resyncing on every save is
    * what made seven leads due at once on 2026-11-27.
+   *
+   * A save that changes any step first writes the steps as they were to
+   * campaign_revisions, so the edit can be undone from the version history.
    */
-  async updateCampaign(id: string, dto: Partial<CreateCampaignDto>, organizationId?: string) {
+  async updateCampaign(
+    id: string,
+    dto: Partial<CreateCampaignDto>,
+    organizationId?: string,
+    actor?: CampaignActor,
+  ) {
     const owned = await this.findOwned(id, organizationId);
+    const createdByName = dto.steps !== undefined ? await this.actorName(actor) : null;
     const { steps } = dto;
     const fromNumber = this.normalizeFromNumber(dto.fromNumber);
     // Absent leaves the company alone; null clears it.
@@ -168,6 +197,26 @@ export class CampaignsService {
         });
         const plan = planStepMerge(existing, steps);
         scheduleChanged = plan.scheduleChanged;
+
+        if (stepsDiffer(existing, steps)) {
+          await tx.campaignRevision.create({
+            data: {
+              campaignId: id,
+              steps: [...existing].sort((a, b) => a.stepOrder - b.stepOrder).map(snapshotStep) as any,
+              createdById: actor?.userId ?? null,
+              createdByName,
+            },
+          });
+          const stale = await tx.campaignRevision.findMany({
+            where: { campaignId: id },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            skip: CAMPAIGN_REVISIONS_KEPT,
+            select: { id: true },
+          });
+          if (stale.length > 0) {
+            await tx.campaignRevision.deleteMany({ where: { id: { in: stale.map((r) => r.id) } } });
+          }
+        }
 
         const dataOf = (s: CreateStepDto) => ({
           stepOrder: s.stepOrder,
@@ -215,6 +264,37 @@ export class CampaignsService {
 
     const detail = await this.getCampaignDetail(id);
     return { ...detail, scheduleChanged };
+  }
+
+  /**
+   * The campaign's version history, newest first. Each row is the steps as
+   * they were before one edit.
+   */
+  async listRevisions(id: string, organizationId?: string) {
+    await this.findOwned(id, organizationId);
+    return this.prisma.campaignRevision.findMany({
+      where: { campaignId: id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: CAMPAIGN_REVISIONS_KEPT,
+      select: { id: true, createdAt: true, createdByName: true, steps: true },
+    });
+  }
+
+  /**
+   * Put a campaign's steps back the way a revision recorded them. It runs
+   * through the ordinary save, so the steps being replaced become a revision
+   * of their own (the restore can be undone), enrolled leads are remapped by
+   * step id, and send times only ever move later.
+   */
+  async restoreRevision(id: string, revisionId: string, organizationId?: string, actor?: CampaignActor) {
+    await this.findOwned(id, organizationId);
+    const revision = await this.prisma.campaignRevision.findFirst({
+      where: { id: revisionId, campaignId: id },
+      select: { steps: true },
+    });
+    if (!revision) throw new NotFoundException('Version not found');
+    const steps = (revision.steps as any[]).map((s) => ({ ...s, id: s.id ?? undefined }));
+    return this.updateCampaign(id, { steps }, organizationId, actor);
   }
 
   /**

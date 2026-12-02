@@ -948,6 +948,11 @@ export const campaignAPI = {
   get: (id: string) => api.get(`/campaigns/${id}`),
   create: (data: any) => api.post('/campaigns', data),
   update: (id: string, data: any) => api.put(`/campaigns/${id}`, data),
+  /** What saving `data` would do to the enrolled leads, without saving. */
+  preview: (id: string, data: any) => api.post(`/campaigns/${id}/preview`, data),
+  revisions: (id: string) => api.get(`/campaigns/${id}/revisions`),
+  restoreRevision: (id: string, revisionId: string) =>
+    api.post(`/campaigns/${id}/revisions/${revisionId}/restore`),
   delete: (id: string) => api.delete(`/campaigns/${id}`),
   duplicate: (id: string) => api.post(`/campaigns/${id}/duplicate`),
   toggle: (id: string, isActive: boolean) =>

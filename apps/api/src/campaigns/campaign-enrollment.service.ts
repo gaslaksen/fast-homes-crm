@@ -6,6 +6,25 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CampaignExecutionService } from './campaign-execution.service';
+import { planStepMerge } from './campaign-step-merge.util';
+
+/** What a campaign save would do to the people enrolled, before it is made. */
+export interface CampaignEditPreview {
+  /** A step added, removed or moved, or a delay or send window changed. */
+  scheduleChanged: boolean;
+  stepsAdded: number;
+  stepsRemoved: number;
+  /** Messages already sent by the removed steps. They stay on record. */
+  removedStepSends: number;
+  /** Running enrollments whose place in the sequence moves (insert, delete). */
+  progressMoved: number;
+  /** Active enrollments whose next send would be pushed later. */
+  movedLater: number;
+  /** Always 0: a save can no longer make anyone due at once. */
+  dueNow: number;
+  /** Overdue sends that switching the campaign on would spread out. */
+  backlogToSpread: number;
+}
 import { moduleForSource } from '../companies/companies.service';
 import {
   HEIR_CONTACT_SELECT,
@@ -324,14 +343,8 @@ export class CampaignEnrollmentService {
       );
       if (!nextStep) { skipped++; continue; }
 
-      const nextSendAt = this.execution.calculateNextSendAt(nextStep, e.enrolledAt);
-
-      // Only ever later than where it already sits, and only into the future.
-      // Earlier, the same, or already past: leave it alone.
-      if (!e.nextSendAt || nextSendAt.getTime() <= e.nextSendAt.getTime() + 1000 || nextSendAt <= now) {
-        skipped++;
-        continue;
-      }
+      const nextSendAt = this.laterSendAt(nextStep, e.enrolledAt, e.nextSendAt, now);
+      if (!nextSendAt) { skipped++; continue; }
 
       const claimed = await this.prisma.campaignEnrollment.updateMany({
         where: { id: e.id, nextSendAt: e.nextSendAt },
@@ -348,6 +361,81 @@ export class CampaignEnrollmentService {
       `(${dueNow} now due), ${skipped} unchanged`,
     );
     return { rescheduled, dueNow, unchanged: skipped, total: enrollments.length };
+  }
+
+  /**
+   * The time a resync would move a send to, or null to leave it alone. Only
+   * ever later than where it already sits, and only into the future. Shared
+   * by resyncSchedule and previewEdit so the preview cannot disagree with the
+   * save.
+   */
+  private laterSendAt(nextStep: any, enrolledAt: Date, current: Date | null, now: Date): Date | null {
+    if (!current) return null;
+    const planned = this.execution.calculateNextSendAt(nextStep, enrolledAt);
+    if (planned.getTime() <= current.getTime() + 1000 || planned <= now) return null;
+    return planned;
+  }
+
+  /**
+   * What saving `edit` would do to the people already enrolled, without
+   * writing anything. It replays the save's own rules: steps matched by id
+   * (planStepMerge), each running enrollment moved to the last step it
+   * received, and resync moving sends only later. The builder shows this
+   * before an edit that would move anyone.
+   */
+  async previewEdit(
+    campaignId: string,
+    edit: { steps?: any[]; isActive?: boolean },
+    wasActive: boolean,
+    now = new Date(),
+  ): Promise<CampaignEditPreview> {
+    const preview: CampaignEditPreview = {
+      scheduleChanged: false,
+      stepsAdded: 0,
+      stepsRemoved: 0,
+      removedStepSends: 0,
+      progressMoved: 0,
+      movedLater: 0,
+      dueNow: 0,
+      backlogToSpread: 0,
+    };
+
+    if (edit.steps !== undefined) {
+      const existing = await this.prisma.campaignStep.findMany({ where: { campaignId } });
+      const plan = planStepMerge(existing, edit.steps);
+      preview.scheduleChanged = plan.scheduleChanged;
+      preview.stepsAdded = plan.creates.length;
+      preview.stepsRemoved = plan.removedIds.length;
+      if (plan.removedIds.length > 0) {
+        preview.removedStepSends = await this.prisma.campaignMessageLog.count({
+          where: { stepId: { in: plan.removedIds }, status: 'SENT' },
+        });
+      }
+
+      if (plan.scheduleChanged) {
+        const enrolled = await this.prisma.campaignEnrollment.findMany({
+          where: { campaignId, status: { in: ['ACTIVE', 'PAUSED'] } },
+          select: { status: true, enrolledAt: true, currentStepOrder: true, nextSendAt: true },
+        });
+        for (const e of enrolled) {
+          const position = plan.positionsChanged && e.currentStepOrder > 0
+            ? plan.remapPosition(e.currentStepOrder)
+            : e.currentStepOrder;
+          if (position !== e.currentStepOrder) preview.progressMoved++;
+          if (e.status !== 'ACTIVE') continue;
+          const nextStep = edit.steps.find((s: any) => s.stepOrder === position + 1);
+          if (nextStep && this.laterSendAt(nextStep, e.enrolledAt, e.nextSendAt, now)) preview.movedLater++;
+        }
+      }
+    }
+
+    if (wasActive === false && edit.isActive === true) {
+      preview.backlogToSpread = await this.prisma.campaignEnrollment.count({
+        where: { campaignId, status: 'ACTIVE', nextSendAt: { lte: now } },
+      });
+    }
+
+    return preview;
   }
 
   async unenrollLead(enrollmentId: string) {

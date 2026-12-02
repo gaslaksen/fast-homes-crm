@@ -63,10 +63,11 @@ export class CampaignsController {
   }
 
   /**
-   * Edit a campaign. When the edit touched the steps, the already-enrolled
-   * queue is resynced onto the new delays: changing step 1 from "day 2" to
-   * "immediately" should move the leads already waiting, not just future
-   * enrollments. Idempotent, so a copy-only edit moves nobody.
+   * Edit a campaign. When the edit changed the timing (a delay, a send
+   * window, or a step added, removed or moved), the enrolled queue is moved
+   * later onto the new delays; nothing is ever moved earlier. A wording-only
+   * edit moves nobody. A save that changed a step is recorded in the
+   * campaign's version history first.
    */
   @Put('campaigns/:id')
   async updateCampaign(
@@ -74,12 +75,58 @@ export class CampaignsController {
     @Body() body: any,
     @Headers('authorization') authHeader?: string,
   ) {
-    const { organizationId } = this.decodeToken(authHeader);
-    const campaign = await this.campaignsService.updateCampaign(id, body, organizationId);
-    // Only a timing change touches the enrolled leads' send times.
-    if (body?.steps === undefined || !campaign.scheduleChanged) return campaign;
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    const campaign = await this.campaignsService.updateCampaign(id, body, organizationId, { userId });
+    return this.withResync(id, campaign);
+  }
+
+  /** Resync after a save, but only when the save changed the timing. */
+  private async withResync(id: string, campaign: any) {
+    if (!campaign.scheduleChanged) return campaign;
     const resync = await this.enrollmentService.resyncSchedule(id);
     return { ...campaign, resync };
+  }
+
+  /**
+   * What saving this body would do to the people enrolled, without saving.
+   * Takes the same body as PUT. The builder asks before a save that would
+   * move anyone, remove a step that has sent messages, or release a backlog.
+   */
+  @Post('campaigns/:id/preview')
+  async previewCampaign(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const { organizationId } = this.decodeToken(authHeader);
+    const owned = await this.campaignsService.assertOwned(id, organizationId);
+    return this.enrollmentService.previewEdit(id, body ?? {}, owned.isActive);
+  }
+
+  /** The campaign's version history: its steps as they were before each edit. */
+  @Get('campaigns/:id/revisions')
+  async listRevisions(
+    @Param('id') id: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const { organizationId } = this.decodeToken(authHeader);
+    return this.campaignsService.listRevisions(id, organizationId);
+  }
+
+  /**
+   * Put the steps back the way a revision recorded them. Runs through the
+   * same save as PUT, so it is itself recorded and can be undone, enrolled
+   * leads keep their place by step id, and sends only move later.
+   */
+  @Post('campaigns/:id/revisions/:revisionId/restore')
+  async restoreRevision(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    const campaign = await this.campaignsService.restoreRevision(id, revisionId, organizationId, { userId });
+    return this.withResync(id, campaign);
   }
 
   /**
