@@ -245,6 +245,35 @@ export default function CampaignDetailPage() {
     );
   }
 
+  // Send now (active row) or Retry (paused row). The row comes back with
+  // where it stands: sent, or the reason it is still waiting.
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  async function handleSendNow(enrollmentId: string) {
+    setSendingId(enrollmentId);
+    try {
+      const res = await campaignAPI.sendNow(enrollmentId);
+      const r = res.data || {};
+      setEnrollments((prev) =>
+        prev.map((e) =>
+          e.id === enrollmentId
+            ? {
+                ...e,
+                status: r.status ?? e.status,
+                currentStepOrder: r.currentStepOrder ?? e.currentStepOrder,
+                nextSendAt: r.nextSendAt ?? null,
+                lastContactAt: r.lastContactAt ?? e.lastContactAt,
+                waitReason: r.sent ? null : r.waitReason ?? null,
+              }
+            : e,
+        ),
+      );
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Could not send this row.');
+    } finally {
+      setSendingId(null);
+    }
+  }
+
   async function handleRemove(enrollmentId: string) {
     if (!confirm('Remove this lead from the campaign?')) return;
     await campaignAPI.unenroll(enrollmentId);
@@ -523,9 +552,28 @@ export default function CampaignDetailPage() {
                         {enrollment.nextSendAt
                           ? format(new Date(enrollment.nextSendAt), 'MMM d, h:mm a')
                           : '—'}
+                        {/* Why it has not gone: the email limit, send hours, a failed try. */}
+                        {enrollment.waitReason && (enrollment.status === 'ACTIVE' || enrollment.status === 'PAUSED') && (
+                          <div
+                            className="mt-0.5 max-w-[260px] text-[11px] leading-snug text-amber-700 dark:text-amber-400"
+                            title={enrollment.waitReason}
+                          >
+                            {enrollment.waitReason}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1">
+                          {(enrollment.status === 'ACTIVE' || enrollment.status === 'PAUSED') && (
+                            <button
+                              onClick={() => handleSendNow(enrollment.id)}
+                              disabled={sendingId === enrollment.id}
+                              title="Send this row's next step now. Send hours, the email limit and opt-outs still apply."
+                              className="text-xs px-2 py-1 text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded-md transition-colors disabled:opacity-50"
+                            >
+                              {sendingId === enrollment.id ? 'Sending...' : enrollment.status === 'PAUSED' ? 'Retry' : 'Send now'}
+                            </button>
+                          )}
                           {enrollment.status === 'ACTIVE' && (
                             <button
                               onClick={() => handlePause(enrollment.id)}

@@ -38,6 +38,9 @@ import {
 } from './campaign-recipient';
 
 /** ", for Ricardo Berrios" when the enrollment is a person on the case. */
+/** Send now never goes sooner than this after the row's last send. */
+export const SEND_NOW_MIN_GAP_MS = 60 * 60 * 1000;
+
 function forWhom(enrollment: { heir?: { name: string } | null }): string {
   return enrollment.heir ? ` for ${enrollment.heir.name}` : '';
 }
@@ -482,7 +485,8 @@ export class CampaignEnrollmentService {
     const nextStep = current.campaign.steps.find(
       (s: any) => s.stepOrder === current.currentStepOrder + 1,
     );
-    const data: any = { status: 'ACTIVE' };
+    // Five fresh tries: failures from before the pause no longer count.
+    const data: any = { status: 'ACTIVE', attemptsFrom: new Date(), waitReason: null };
     if (!nextStep) {
       Object.assign(data, { status: 'COMPLETED', completedAt: new Date(), nextSendAt: null });
     } else if (!current.nextSendAt) {
@@ -499,6 +503,79 @@ export class CampaignEnrollmentService {
     });
     await this.logActivity(enrollment.leadId, 'CAMPAIGN_RESUMED', `Resumed drip campaign "${enrollment.campaign.name}"${forWhom(enrollment)}`);
     return enrollment;
+  }
+
+  /**
+   * Send now (an active row) or Retry (a paused one): run the row's current
+   * step straight away rather than at its scheduled time, with five fresh
+   * tries. Nothing is bypassed: send hours, the email limits, opt-outs, a
+   * file on hold and Stop all automated sends all still apply, and a row
+   * that cannot go yet comes back with the reason on it.
+   */
+  async sendNow(enrollmentId: string) {
+    const current = await this.prisma.campaignEnrollment.findUnique({
+      where: { id: enrollmentId },
+      include: {
+        campaign: { include: { steps: { orderBy: { stepOrder: 'asc' } } } },
+        lead: { select: { id: true, status: true, sendsHeldAt: true } },
+        heir: { select: { name: true } },
+      },
+    });
+    if (!current) throw new NotFoundException('Enrollment not found');
+    if (current.status !== 'ACTIVE' && current.status !== 'PAUSED') {
+      throw new BadRequestException(`This row is ${current.status.toLowerCase().replace('_', ' ')}, so there is nothing to send.`);
+    }
+    if (!current.campaign.isActive) {
+      throw new BadRequestException('The campaign is switched off. Turn it on before sending.');
+    }
+    if (current.lead.sendsHeldAt) {
+      throw new BadRequestException('Automated sends are stopped on this lead. Turn them back on first.');
+    }
+    if (current.lead.status === 'DEAD') {
+      throw new BadRequestException('The lead is Dead, so it gets no more drips.');
+    }
+    const nextStep = current.campaign.steps.find((s: any) => s.stepOrder === current.currentStepOrder + 1);
+    if (!nextStep) {
+      throw new BadRequestException('Every step has already gone out.');
+    }
+    // The same hour's gap the sender keeps between steps, so two clicks can
+    // never put two messages in front of somebody a minute apart.
+    if (current.lastContactAt) {
+      const nextAllowed = new Date(current.lastContactAt).getTime() + SEND_NOW_MIN_GAP_MS;
+      if (nextAllowed > Date.now()) {
+        const mins = Math.ceil((nextAllowed - Date.now()) / 60000);
+        throw new BadRequestException(
+          `The last step went out under an hour ago. The next can go in ${mins} minute${mins === 1 ? '' : 's'}.`,
+        );
+      }
+    }
+
+    const now = new Date();
+    await this.prisma.campaignEnrollment.update({
+      where: { id: enrollmentId },
+      data: { status: 'ACTIVE', nextSendAt: now, attemptsFrom: now, waitReason: null },
+    });
+    await this.logActivity(
+      current.leadId,
+      current.status === 'PAUSED' ? 'CAMPAIGN_RETRIED' : 'CAMPAIGN_SEND_NOW',
+      `${current.status === 'PAUSED' ? 'Retried' : 'Sent now'} step ${nextStep.stepOrder} of drip campaign "${current.campaign.name}"${forWhom(current)}`,
+    );
+
+    await this.execution.runNow(enrollmentId);
+
+    const after = await this.prisma.campaignEnrollment.findUnique({
+      where: { id: enrollmentId },
+      select: {
+        id: true,
+        status: true,
+        currentStepOrder: true,
+        nextSendAt: true,
+        lastContactAt: true,
+        waitReason: true,
+      },
+    });
+    const sent = !!after && after.currentStepOrder > current.currentStepOrder;
+    return { ...after, sent };
   }
 
   /**
@@ -542,6 +619,8 @@ export class CampaignEnrollmentService {
         data: {
           status: 'ACTIVE',
           nextSendAt: await this.execution.planSendAt(e, nextStep, this.execution.calculateNextSendAt(nextStep, e.enrolledAt)),
+          attemptsFrom: new Date(),
+          waitReason: null,
         },
       });
       await this.logActivity(

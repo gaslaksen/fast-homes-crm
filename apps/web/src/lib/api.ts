@@ -858,6 +858,9 @@ export const campaignsAPI = {
     api.patch(`/campaigns/enrollments/${enrollmentId}/pause`),
   resumeEnrollment: (enrollmentId: string) =>
     api.patch(`/campaigns/enrollments/${enrollmentId}/resume`),
+  /** Send now (active) or Retry (paused): runs the row's step at once, every check still applied. */
+  sendNow: (enrollmentId: string) =>
+    api.post(`/campaigns/enrollments/${enrollmentId}/send-now`),
   removeEnrollment: (enrollmentId: string) =>
     api.delete(`/campaigns/enrollments/${enrollmentId}`),
   leadEnrollments: (leadId: string) =>
@@ -975,6 +978,9 @@ export const campaignAPI = {
     api.patch(`/campaigns/enrollments/${enrollmentId}/pause`),
   resume: (enrollmentId: string) =>
     api.patch(`/campaigns/enrollments/${enrollmentId}/resume`),
+  /** Send now (active) or Retry (paused): runs the row's step at once, every check still applied. */
+  sendNow: (enrollmentId: string) =>
+    api.post(`/campaigns/enrollments/${enrollmentId}/send-now`),
   enrollments: (id: string, status?: string) =>
     api.get(`/campaigns/${id}/enrollments`, { params: { status } }),
   stats: (id: string) => api.get(`/campaigns/${id}/stats`),

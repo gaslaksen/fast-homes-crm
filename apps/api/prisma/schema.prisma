@@ -2066,6 +2066,14 @@ model CampaignEnrollment {
   /// NULLs as distinct, so a unique key on heirId would let the claimant be
   /// enrolled twice.
   recipientKey     String           @default("")
+  /// Why the row is waiting or paused, in the sender's words: the email
+  /// limit, send hours, a file on hold, the last failed try, a number that
+  /// cannot be reached. Cleared when a step goes out or is skipped.
+  waitReason       String?
+  /// Failed tries before this time do not count toward the five that pause
+  /// the row. Set by Send now, Retry and Resume, so a row brought back after
+  /// five failures gets five fresh tries instead of pausing on the next one.
+  attemptsFrom     DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
