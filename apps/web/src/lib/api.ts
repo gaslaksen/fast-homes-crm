@@ -605,7 +605,10 @@ export const messagesAPI = {
   fromOptions: (leadId: string, userId?: string) =>
     api.get(`/leads/${leadId}/messages/from-options`, { params: userId ? { userId } : {} }),
   // The seller's own numbers (skip trace attaches up to four) plus the one to preselect
-  toOptions: (leadId: string) => api.get(`/leads/${leadId}/messages/to-options`),
+  // `person`: whose conversation is showing ('claimant' or a case person's
+  // id); the default To is that person's own number.
+  toOptions: (leadId: string, person?: string) =>
+    api.get(`/leads/${leadId}/messages/to-options`, { params: person ? { person } : {} }),
   // Send an email (reply or forward) from the logged-in user, via Mailgun
   sendEmail: (
     leadId: string,
@@ -779,7 +782,7 @@ export const settingsAPI = {
   listPhoneNumbers: () => api.get('/settings/phone-numbers'),
   addPhoneNumber: (data: { number: string; label?: string; smsEnabled?: boolean; voiceEnabled?: boolean; isDefault?: boolean }) =>
     api.post('/settings/phone-numbers', data),
-  updatePhoneNumber: (id: string, data: Partial<{ label: string; smsEnabled: boolean; voiceEnabled: boolean; isDefault: boolean; active: boolean }>) =>
+  updatePhoneNumber: (id: string, data: Partial<{ label: string; smsEnabled: boolean; voiceEnabled: boolean; isDefault: boolean; active: boolean; brandId: string | null }>) =>
     api.patch(`/settings/phone-numbers/${id}`, data),
   deletePhoneNumber: (id: string) => api.delete(`/settings/phone-numbers/${id}`),
   getCompliance: () => api.get('/settings/compliance'),

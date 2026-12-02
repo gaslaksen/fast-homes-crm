@@ -24,13 +24,17 @@ interface FromOption {
  */
 interface ToOption {
   number: string;
-  /** "Primary", "Phone 2", "Heir: NAME" ... */
+  /** "Primary", "Phone 2", "Relative: NAME" ... */
   label: string;
   /** 'Mobile' | 'Landline' | null */
   type: string | null;
   isPrimary: boolean;
   /** Set when the number belongs to a person on a surplus case, not the claimant. */
   heirId?: string | null;
+  /** That person's name. */
+  personName?: string | null;
+  /** Why this number cannot be texted (flagged, bad, opted out), or null. */
+  blocked?: string | null;
 }
 
 const prettyPhone = (raw?: string | null) => (raw ? formatPhoneDisplay(raw) : '');
@@ -103,6 +107,7 @@ export default function MessageComposer({
   emailAction,
   composeIntent,
   knownEmails,
+  person,
   onSent,
 }: {
   leadId: string;
@@ -128,6 +133,12 @@ export default function MessageComposer({
    * address from research) can be picked without retyping it.
    */
   knownEmails?: string[];
+  /**
+   * Whose conversation is showing: 'claimant', a case person's id, or null
+   * for everyone. The To number defaults to that person's own, and is left
+   * blank (somebody picks) when they have nothing that can be texted.
+   */
+  person?: string | null;
   onSent: () => void | Promise<void>;
 }) {
   const [channel, setChannel] = useState<Channel>('sms');
@@ -207,9 +218,12 @@ export default function MessageComposer({
         setEmailIdentity(res.data?.email || null);
       })
       .catch(() => {
-        // Picker stays hidden; the server picks the number on its own.
+        // Picker stays hidden; the server picks the number on its own. The
+        // pick is cleared too, so a number chosen for the previous lead is
+        // never sent along for this one.
         if (!cancelled) {
           setFromOptions([]);
+          setFromNumber('');
           setEmailIdentity(null);
         }
       });
@@ -222,10 +236,11 @@ export default function MessageComposer({
   // picker stays hidden and the server sends to the primary.
   useEffect(() => {
     let cancelled = false;
-    // A new lead means a new number list, so any earlier choice is void.
+    // A new lead means a new number list, and switching whose conversation is
+    // showing is a choice of recipient, so any earlier choice is void.
     chosenRef.current = null;
     messagesAPI
-      .toOptions(leadId)
+      .toOptions(leadId, person || undefined)
       .then((res) => {
         if (cancelled) return;
         const numbers: ToOption[] = res.data?.numbers || [];
@@ -242,7 +257,7 @@ export default function MessageComposer({
     return () => {
       cancelled = true;
     };
-  }, [leadId]);
+  }, [leadId, person]);
 
   // A different lead starts with a clean composer. Where this stays mounted
   // across leads (the inbox, the arrows on a pipeline panel), a recipient or a
@@ -411,9 +426,23 @@ export default function MessageComposer({
   // amount or the source. The API holds it; this says so before Send.
   const draftWarning =
     surplusCase && channel === 'sms' && selectedTo?.heirId
-      ? relativeDraftWarning(body, selectedTo.label.replace(/^Heir:\s*/, ''))
+      ? relativeDraftWarning(body, selectedTo.personName || selectedTo.label.replace(/^[^:]+:\s*/, ''))
       : null;
-  const blockedBySms = channel === 'sms' && doNotContact;
+  // The number list is what knows who may be texted: a claimant who opted out
+  // blocks their own numbers, not a relative's. Only when the list did not
+  // load does the lead's flag block the whole composer, as before.
+  const blockedReason =
+    channel !== 'sms'
+      ? null
+      : selectedTo?.blocked
+        ? selectedTo.blocked
+        : toOptions.length === 0 && doNotContact
+          ? 'Do Not Contact'
+          : null;
+  const blockedBySms = !!blockedReason;
+  // Nobody preselected: the person showing has nothing textable. A blank To
+  // used to send to the primary without saying so; now somebody picks.
+  const needsPick = channel === 'sms' && toOptions.length > 0 && !toNumber;
   const isComment = channel === 'comment';
 
   return (
@@ -464,7 +493,7 @@ export default function MessageComposer({
           <button
             type="button"
             onClick={generateDraft}
-            disabled={draftLoading || sending || doNotContact}
+            disabled={draftLoading || sending || blockedBySms}
             className="text-xs text-teal-700 dark:text-teal-400 hover:underline disabled:opacity-50"
           >
             {draftLoading ? 'Generating…' : '✨ AI draft'}
@@ -475,7 +504,7 @@ export default function MessageComposer({
       {/* From / To. Only shown when there is a real choice to make on one side
           or the other: one sending number and one seller number is not a
           decision worth a row of chrome. */}
-      {channel === 'sms' && (fromOptions.length > 1 || toOptions.length > 1) && (
+      {channel === 'sms' && (fromOptions.length > 1 || toOptions.length > 1 || needsPick || !!selectedTo?.blocked) && (
         <div className="flex items-center gap-3 text-xs">
           <div className="relative flex items-center gap-1.5">
             <span className="text-gray-400">From:</span>
@@ -541,13 +570,17 @@ export default function MessageComposer({
 
           <div className="relative flex items-center gap-1.5 min-w-0">
             <span className="text-gray-400">To:</span>
-            {toOptions.length > 1 ? (
+            {toOptions.length > 1 || needsPick ? (
               <button
                 type="button"
                 onClick={() => setToPickerOpen((o) => !o)}
                 className="flex items-center gap-1 font-medium text-gray-700 dark:text-gray-200 hover:text-gray-900 dark:hover:text-white"
               >
-                {prettyPhone(toNumber) || prettyPhone(sellerPhone) || '-'}
+                {needsPick ? (
+                  <span className="text-amber-700 dark:text-amber-400">Pick a number</span>
+                ) : (
+                  prettyPhone(toNumber) || '-'
+                )}
                 {/* Texting anything but the primary is the exception, so say so
                     in the collapsed state rather than only inside the picker. */}
                 {selectedTo && !selectedTo.isPrimary && (
@@ -563,21 +596,26 @@ export default function MessageComposer({
               </span>
             )}
             {toPickerOpen && (
-              <div className="absolute z-50 bottom-full mb-1 left-0 w-72 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1">
+              <div className="absolute z-50 bottom-full mb-1 left-0 w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1">
                 {toOptions.map((o) => (
                   <button
                     key={o.number}
                     type="button"
+                    // A blocked number is listed so nobody wonders where it
+                    // went, with the reason, but cannot be picked.
+                    disabled={!!o.blocked}
+                    title={o.blocked || undefined}
                     onClick={() => {
+                      if (o.blocked) return;
                       chosenRef.current = o.number;
                       setToNumber(o.number);
                       setToPickerOpen(false);
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
+                    className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`text-sm ${
+                        className={`text-sm whitespace-nowrap ${
                           o.number === toNumber
                             ? 'text-teal-700 dark:text-teal-400 font-semibold'
                             : 'text-gray-800 dark:text-gray-200'
@@ -591,6 +629,11 @@ export default function MessageComposer({
                         {o.type && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
                             {o.type}
+                          </span>
+                        )}
+                        {o.blocked && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-400">
+                            {o.blocked}
                           </span>
                         )}
                         {o.isPrimary && (
@@ -694,8 +737,10 @@ export default function MessageComposer({
               isComment
                 ? '@ to tag teammates. Internal comment - visible only to your team.'
                 : blockedBySms
-                  ? 'This lead is Do Not Contact.'
-                  : 'Type a message…'
+                  ? `This number cannot be texted: ${blockedReason}.`
+                  : needsPick
+                    ? 'Pick who to text first.'
+                    : 'Type a message…'
             }
           />
           {isComment && mentionMatches.length > 0 && (
@@ -742,6 +787,7 @@ export default function MessageComposer({
           disabled={
             sending ||
             blockedBySms ||
+            needsPick ||
             (channel === 'email'
               ? !emailSubject.trim() || htmlIsEmpty(emailBodyHtml) || !emailTo.trim()
               : !body.trim())

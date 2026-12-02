@@ -35,6 +35,7 @@ function buildService(lead: any, opts: { lastInboundFrom?: string } = {}) {
       findFirst: jest
         .fn()
         .mockResolvedValue(opts.lastInboundFrom ? { from: opts.lastInboundFrom } : null),
+      findMany: jest.fn().mockResolvedValue(opts.lastInboundFrom ? [{ from: opts.lastInboundFrom }] : []),
     },
     foreclosureDetail: { update: foreclosureUpdate },
     probateDetail: { update: probateUpdate },
@@ -56,9 +57,9 @@ describe('LeadPhonesService.listForLead', () => {
     const numbers = await service.listForLead('lead-1');
 
     expect(numbers).toEqual([
-      { number: '+17046082100', label: 'Primary', type: 'Landline', isPrimary: true, dnc: null, bad: false },
-      { number: '+17049072850', label: 'Phone 2', type: 'Mobile', isPrimary: false, dnc: null, bad: false },
-      { number: '+17043929100', label: 'Phone 3', type: 'Landline', isPrimary: false, dnc: null, bad: false },
+      { number: '+17046082100', label: 'Primary', type: 'Landline', isPrimary: true, dnc: null, bad: false, blocked: null },
+      { number: '+17049072850', label: 'Phone 2', type: 'Mobile', isPrimary: false, dnc: null, bad: false, blocked: null },
+      { number: '+17043929100', label: 'Phone 3', type: 'Landline', isPrimary: false, dnc: null, bad: false, blocked: null },
     ]);
   });
 

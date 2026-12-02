@@ -105,7 +105,7 @@ export class SettingsController {
 
   @Post('phone-numbers')
   async addPhoneNumber(
-    @Body() body: { number: string; label?: string; smsEnabled?: boolean; voiceEnabled?: boolean; isDefault?: boolean },
+    @Body() body: { number: string; label?: string; smsEnabled?: boolean; voiceEnabled?: boolean; isDefault?: boolean; brandId?: string | null },
   ) {
     return this.phoneNumbers.create(body);
   }

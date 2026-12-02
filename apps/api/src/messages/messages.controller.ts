@@ -69,14 +69,18 @@ export class MessagesController {
 
   /**
    * The seller's own numbers, and which one the composer should preselect.
+   * Blocked numbers stay in the list with their reason, so the picker can
+   * show why they cannot be used.
    * Skip trace attaches up to four, so the picker needs the whole set plus the
    * line type, which is what tells an agent a text will land at all.
    */
   @Get('to-options')
-  async getToOptions(@Param('leadId') leadId: string) {
+  async getToOptions(@Param('leadId') leadId: string, @Query('person') person?: string) {
+    // `person` is whose conversation is showing: 'claimant', a case person's
+    // id, or nothing for Everyone. The default is that person's own number.
     const [numbers, selected] = await Promise.all([
       this.leadPhones.listForLead(leadId),
-      this.leadPhones.selectedToFor(leadId),
+      this.leadPhones.defaultToFor(leadId, person || null),
     ]);
     return { selected, numbers };
   }
