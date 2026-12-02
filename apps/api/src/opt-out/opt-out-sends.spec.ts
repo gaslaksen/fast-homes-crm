@@ -121,7 +121,7 @@ describe('enrolling', () => {
       },
       activity: { create: jest.fn(async () => ({})) },
     };
-    return { service: new CampaignEnrollmentService(prisma, {} as any), created, updated };
+    return { service: new CampaignEnrollmentService(prisma, { planSendAt: async (_e: any, _s: any, at: Date) => at } as any), created, updated };
   }
 
   it('refuses an opted-out claimant on an email campaign too, not only text', async () => {

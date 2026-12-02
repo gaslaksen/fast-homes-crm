@@ -223,6 +223,9 @@ function StepEditor({
           onChange={(e) => onChange({ ...step, sendWindowEnd: e.target.value })}
           className="border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1 text-sm dark:bg-gray-800 dark:text-gray-100"
         />
+        <span className="text-xs text-gray-500 dark:text-gray-400 basis-full">
+          In the recipient&apos;s own time. Nothing sends before 9 AM or after 8 PM where they are, whatever the window says.
+        </span>
       </div>
 
       {/* Subject (email only) */}

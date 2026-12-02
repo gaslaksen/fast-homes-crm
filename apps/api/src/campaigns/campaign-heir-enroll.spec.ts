@@ -55,7 +55,7 @@ function enrollStub({ campaign = TEXT_CAMPAIGN, heir = son(), existing = null as
     },
     activity: { create: jest.fn(async () => ({})) },
   } as unknown as PrismaService;
-  return { service: new CampaignEnrollmentService(prisma, {} as any), created, lookups, prisma };
+  return { service: new CampaignEnrollmentService(prisma, { planSendAt: async (_e: any, _s: any, at: Date) => at } as any), created, lookups, prisma };
 }
 
 describe('enrolling a person on the case', () => {

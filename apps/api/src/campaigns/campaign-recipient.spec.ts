@@ -59,7 +59,7 @@ function enrollStub(existing: any = null) {
     },
     activity: { create: jest.fn(async () => ({})) },
   } as unknown as PrismaService;
-  return { service: new CampaignEnrollmentService(prisma, {} as any), created, updated };
+  return { service: new CampaignEnrollmentService(prisma, { planSendAt: async (_e: any, _s: any, at: Date) => at } as any), created, updated };
 }
 
 describe('enrolling with a chosen email', () => {

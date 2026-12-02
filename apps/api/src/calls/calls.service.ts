@@ -1,5 +1,7 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SendHoursService } from '../send-hours/send-hours.service';
+import { SEND_HOURS } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { VapiService } from '../vapi/vapi.service';
 import { ScoringService } from '../scoring/scoring.service';
@@ -25,6 +27,8 @@ export class CallsService {
     private config: ConfigService,
     private vapiService: VapiService,
     private scoringService: ScoringService,
+    /** Recipient-local send hours. Optional only so specs can build the service bare. */
+    @Optional() private sendHours?: SendHoursService,
   ) {
     const apiKey = this.config.get<string>('ANTHROPIC_API_KEY');
     this.anthropic = apiKey ? new Anthropic({ apiKey }) : null;
@@ -59,6 +63,18 @@ export class CallsService {
         if (lead.doNotContact) {
           this.logger.log(`🚫 Lead ${leadId} is DNC — skipping scheduled call`);
           return;
+        }
+        // Recipient-local send hours: an AI call outside 9 AM to 8 PM their
+        // time waits for their morning. A timer, like the original delay, so a
+        // deploy overnight drops it rather than calling at the wrong hour.
+        if (this.sendHours) {
+          const now = new Date();
+          const callAt = await this.sendHours.sendTime({ leadId }, now, SEND_HOURS, leadId).catch(() => now);
+          if (callAt.getTime() > now.getTime()) {
+            this.logger.log(`AI call for lead ${leadId} held until ${callAt.toISOString()} (outside send hours)`);
+            await this.scheduleOutboundCall(leadId, callAt.getTime() - now.getTime());
+            return;
+          }
         }
 
         await this.initiateAiCall(leadId);

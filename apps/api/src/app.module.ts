@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma/prisma.module';
 import { OptOutModule } from './opt-out/opt-out.module';
+import { SendHoursModule } from './send-hours/send-hours.module';
 import { CronLockModule } from './common/cron-lock.module';
 import { LeadsModule } from './leads/leads.module';
 import { MessagesModule } from './messages/messages.module';
@@ -50,6 +51,7 @@ import { CompaniesModule } from './companies/companies.module';
     ScheduleModule.forRoot(),
     PrismaModule,
     OptOutModule,
+    SendHoursModule,
     CronLockModule,
     AuthModule,
     LeadsModule,

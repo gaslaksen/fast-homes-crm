@@ -1,4 +1,5 @@
 import { MessagesService } from './messages.service';
+import { SendHoursService } from '../send-hours/send-hours.service';
 
 /**
  * The after-hours acknowledgement promises a reply in the morning, so it may
@@ -15,8 +16,12 @@ function build(lead: any, canAutoRespond: boolean) {
     get: (key: string, fallback?: any) => (key === 'ALLOW_SIMULATED_SMS' ? 'true' : fallback),
   };
   const none = {} as any;
+  // A Jacksonville seller: Eastern only, so 9 AM Eastern opens the window.
+  const sendHours = new SendHoursService({
+    lead: { findUnique: jest.fn().mockResolvedValue({ propertyState: 'FL', propertyZip: '32202', sellerPhone: '+19045550100' }) },
+  } as any);
   const service = new MessagesService(
-    prisma, none, config, none, none, none, none, none, none, none, none,
+    prisma, none, config, none, none, none, none, none, none, none, none, undefined, undefined, sendHours,
   );
   jest.spyOn(service as any, 'canAutoRespond').mockResolvedValue(canAutoRespond);
   jest.spyOn(service as any, 'replyToFor').mockResolvedValue(undefined);
@@ -27,7 +32,7 @@ function build(lead: any, canAutoRespond: boolean) {
 
 describe('MessagesService after-hours acknowledgement', () => {
   beforeEach(() => {
-    // 3am Eastern, inside quiet hours.
+    // 3am Eastern, outside send hours.
     jest.useFakeTimers({ now: new Date('2026-10-17T07:00:00Z') });
   });
   afterEach(() => {
@@ -54,7 +59,7 @@ describe('MessagesService after-hours acknowledgement', () => {
     expect(send.mock.calls[0][0]).toBe('lead-seller');
   });
 
-  it('holds the full reply until 6am Eastern instead of sending it at once', async () => {
+  it("holds the full reply until 9am in the seller's own time instead of sending it at once", async () => {
     const { service } = build(
       { id: 'lead-seller', source: 'PROPERTY_LEADS', sellerFirstName: 'Bob', autoRespond: true },
       true,
@@ -62,11 +67,25 @@ describe('MessagesService after-hours acknowledgement', () => {
     const reply = (service as any).sendAutoResponse as jest.Mock;
     await (service as any).scheduleAutoResponse('lead-seller', {});
 
-    await jest.advanceTimersByTimeAsync(60_000);
+    // 3am to 8:59am Eastern: still held (the old rule let it go at 6am).
+    await jest.advanceTimersByTimeAsync(6 * 60 * 60 * 1000 - 60_000);
     expect(reply).not.toHaveBeenCalled();
 
-    // 3am to 6am Eastern.
-    await jest.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+    // Sent within the first hour after 9am (sends held overnight are spread).
+    await jest.advanceTimersByTimeAsync(61 * 60_000);
     expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends after 8pm only the acknowledgment, and the reply next morning', async () => {
+    jest.setSystemTime(new Date('2026-10-17T00:30:00Z')); // 8:30pm Eastern
+    const { service, send } = build(
+      { id: 'lead-seller', source: 'PROPERTY_LEADS', sellerFirstName: 'Bob', autoRespond: true },
+      true,
+    );
+    const reply = (service as any).sendAutoResponse as jest.Mock;
+    await (service as any).scheduleAutoResponse('lead-seller', {});
+    expect(send).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    expect(reply).not.toHaveBeenCalled();
   });
 });

@@ -5,8 +5,11 @@ import {
   Inject,
   forwardRef,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SendHoursService } from '../send-hours/send-hours.service';
+import { SEND_HOURS } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScoringService } from '../scoring/scoring.service';
 import { MessagesService } from '../messages/messages.service';
@@ -30,6 +33,8 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
     @Inject(forwardRef(() => MessagesService))
     private messagesService: MessagesService,
     private config: ConfigService,
+    /** Recipient-local send hours. Optional only so specs can build the service bare. */
+    @Optional() private sendHours?: SendHoursService,
   ) {}
 
   private getRedisConnection() {
@@ -248,6 +253,21 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
 
     const settings = await this.getDripSettings();
     const isDemo = settings.demoMode;
+
+    // Recipient-local send hours. Outside them the job is put back for their
+    // morning rather than sent or dropped. Demo mode skips the check.
+    if (!isDemo && this.sendHours) {
+      const now = new Date();
+      const sendAt = await this.sendHours.sendTime({ leadId }, now, SEND_HOURS, sequenceId).catch(() => now);
+      if (sendAt.getTime() > now.getTime()) {
+        // Its own job id: the job running now still holds drip-send-<id>,
+        // and BullMQ ignores an add under an id that exists. A cancelled
+        // sequence's held job finds the status no longer ACTIVE and stops.
+        await this.scheduleJob('send-drip', { leadId, sequenceId }, sendAt.getTime() - now.getTime(), `drip-send-${sequenceId}-held-${sendAt.getTime()}`, isDemo);
+        this.logger.log(`Drip ${sequenceId} held until ${sendAt.toISOString()} (outside send hours)`);
+        return;
+      }
+    }
 
     // Refresh flags from lead data
     await this.refreshAnsweredFlags(sequenceId);
