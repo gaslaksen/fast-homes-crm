@@ -9,7 +9,7 @@ import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import * as os from 'os';
 import { SendHoursService } from '../send-hours/send-hours.service';
-import { effectiveWindow, isAllowed, sendTimeFor } from '../send-hours/send-hours.util';
+import { effectiveWindow, isAllowed, sendTimeFor, spreadMinutes } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagesService } from '../messages/messages.service';
 import { LeadsService } from '../leads/leads.service';
@@ -38,6 +38,13 @@ const INSTANCE_TAG = `${os.hostname()}/${process.pid}`;
 
 // Max times we retry the same step before giving up and pausing the enrollment.
 const MAX_STEP_ATTEMPTS = 5;
+
+/** What the sender loads with each enrollment, for the cron and for Send now. */
+export const ENROLLMENT_INCLUDE = {
+  campaign: { include: { steps: { orderBy: { stepOrder: 'asc' as const } } } },
+  lead: true,
+  heir: { select: { id: true, name: true } },
+};
 
 // How long a failed send waits before the next try. It must give the row a
 // NEW nextSendAt: putting back the old one let the second API replica, which
@@ -155,6 +162,8 @@ export class CampaignExecutionService implements OnModuleInit {
   @Cron('*/5 * * * *')
   async processScheduledMessages() {
     const now = new Date();
+    // A fresh run looks the email ceiling up again.
+    this.emailThrottleCache = null;
     const enrollments = await this.prisma.campaignEnrollment.findMany({
       where: {
         status: 'ACTIVE',
@@ -169,15 +178,10 @@ export class CampaignExecutionService implements OnModuleInit {
         // goes when the switch is turned off.
         lead: { sendsHeldAt: null },
       },
-      include: {
-        campaign: {
-          include: {
-            steps: { orderBy: { stepOrder: 'asc' } },
-          },
-        },
-        lead: true,
-        heir: { select: { id: true, name: true } },
-      },
+      include: ENROLLMENT_INCLUDE,
+      // Longest overdue first. Unordered, the same 50 rows could come back
+      // run after run while rows due since the morning waited behind them.
+      orderBy: [{ nextSendAt: 'asc' }, { id: 'asc' }],
       take: 50, // cap per run
     });
 
@@ -186,60 +190,86 @@ export class CampaignExecutionService implements OnModuleInit {
     }
 
     for (const enrollment of enrollments) {
-      // A Dead lead gets no more drips. A surplus case the county paid out, or
-      // a claimant who said no, used to keep receiving "we may have found
-      // money that belongs to you" until the sequence ran out.
-      if (enrollment.lead?.status === 'DEAD') {
+      await this.processOne(enrollment);
+    }
+  }
+
+  /**
+   * Send now, from the row's button: run this one enrollment's current step
+   * straight away instead of waiting for the cron. It goes through every
+   * check a scheduled send does (send hours, the email limits, opt-outs, a
+   * file on hold), so a row that cannot go yet comes back with its reason.
+   * The caller has already made it ACTIVE and due now.
+   */
+  async runNow(enrollmentId: string): Promise<void> {
+    this.emailThrottleCache = null;
+    const enrollment = await this.prisma.campaignEnrollment.findUnique({
+      where: { id: enrollmentId },
+      include: ENROLLMENT_INCLUDE,
+    });
+    if (!enrollment || enrollment.status !== 'ACTIVE' || !enrollment.nextSendAt) return;
+    await this.processOne(enrollment);
+  }
+
+  /** Claim one due enrollment and run its step. False when it was not run. */
+  private async processOne(enrollment: any): Promise<boolean> {
+    // A Dead lead gets no more drips. A surplus case the county paid out, or
+    // a claimant who said no, used to keep receiving "we may have found
+    // money that belongs to you" until the sequence ran out.
+    if (enrollment.lead?.status === 'DEAD') {
+      await this.prisma.campaignEnrollment.update({
+        where: { id: enrollment.id },
+        data: { status: 'REMOVED', nextSendAt: null, waitReason: 'Removed: the lead is Dead' },
+      });
+      this.logger.log(`Enrollment ${enrollment.id} removed: lead ${enrollment.leadId} is Dead`);
+      return false;
+    }
+
+    // Optimistic lock: atomically claim this enrollment to prevent
+    // duplicate sends when Railway runs multiple instances during deploy.
+    // The claim sets nextSendAt to null; executeStep is responsible for
+    // restoring it on RETRY outcomes or advancing it on SENT/SKIPPED.
+    const claimed = await this.prisma.campaignEnrollment.updateMany({
+      where: {
+        id: enrollment.id,
+        nextSendAt: enrollment.nextSendAt, // only if unchanged since our query
+      },
+      data: { nextSendAt: null },
+    });
+    if (claimed.count === 0) {
+      // Benign: another Railway replica already picked this up. Kept at
+      // debug level so it doesn't flood prod logs.
+      this.logger.debug(
+        `[${INSTANCE_TAG}] Enrollment ${enrollment.id} already claimed by another instance, skipping`,
+      );
+      return false;
+    }
+
+    try {
+      await this.executeStep(enrollment);
+    } catch (err) {
+      // Put the row back for a later run on unexpected failure. A new time,
+      // never the one it had: see RETRY_BACKOFF_MS.
+      try {
         await this.prisma.campaignEnrollment.update({
           where: { id: enrollment.id },
-          data: { status: 'REMOVED', nextSendAt: null },
+          data: {
+            nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS),
+            waitReason: `Last try hit an error: ${String(err?.message || err).slice(0, 300)}`,
+          },
         });
-        this.logger.log(`Enrollment ${enrollment.id} removed: lead ${enrollment.leadId} is Dead`);
-        continue;
-      }
-
-      // Optimistic lock: atomically claim this enrollment to prevent
-      // duplicate sends when Railway runs multiple instances during deploy.
-      // The claim sets nextSendAt to null; executeStep is responsible for
-      // restoring it on RETRY outcomes or advancing it on SENT/SKIPPED.
-      const claimed = await this.prisma.campaignEnrollment.updateMany({
-        where: {
-          id: enrollment.id,
-          nextSendAt: enrollment.nextSendAt, // only if unchanged since our query
-        },
-        data: { nextSendAt: null },
-      });
-      if (claimed.count === 0) {
-        // Benign: another Railway replica already picked this up. Kept at
-        // debug level so it doesn't flood prod logs.
-        this.logger.debug(
-          `[${INSTANCE_TAG}] Enrollment ${enrollment.id} already claimed by another instance — skipping`,
-        );
-        continue;
-      }
-
-      try {
-        await this.executeStep(enrollment);
-      } catch (err) {
-        // Put the row back for a later run on unexpected failure. A new time,
-        // never the one it had: see RETRY_BACKOFF_MS.
-        try {
-          await this.prisma.campaignEnrollment.update({
-            where: { id: enrollment.id },
-            data: { nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS) },
-          });
-        } catch (restoreErr) {
-          this.logger.error(
-            `Failed to restore nextSendAt for enrollment ${enrollment.id}: ${restoreErr.message}`,
-            restoreErr.stack,
-          );
-        }
+      } catch (restoreErr) {
         this.logger.error(
-          `Failed to execute step for enrollment ${enrollment.id}: ${err.message}`,
-          err.stack,
+          `Failed to restore nextSendAt for enrollment ${enrollment.id}: ${restoreErr.message}`,
+          restoreErr.stack,
         );
       }
+      this.logger.error(
+        `Failed to execute step for enrollment ${enrollment.id}: ${err.message}`,
+        err.stack,
+      );
     }
+    return true;
   }
 
   // Stale lead auto-enrollment removed — was auto-enrolling leads in hardcoded
@@ -300,11 +330,14 @@ export class CampaignExecutionService implements OnModuleInit {
       // Transient failure: count prior FAILED attempts for this step; pause
       // the enrollment if we've already retried too many times, otherwise
       // restore nextSendAt so the next cron run picks it up again.
+      // Only tries since the last Send now, Retry or Resume count, so a row
+      // brought back after five failures is not paused again on the next one.
       const priorFailures = await this.prisma.campaignMessageLog.count({
         where: {
           enrollmentId: enrollment.id,
           stepId: currentStep.id,
           status: 'FAILED',
+          ...(enrollment.attemptsFrom ? { sentAt: { gte: new Date(enrollment.attemptsFrom) } } : {}),
         },
       });
 
@@ -324,7 +357,11 @@ export class CampaignExecutionService implements OnModuleInit {
         );
         await this.prisma.campaignEnrollment.update({
           where: { id: enrollment.id },
-          data: { status: 'PAUSED', nextSendAt: null },
+          data: {
+            status: 'PAUSED',
+            nextSendAt: null,
+            waitReason: `Paused after ${priorFailures + 1} failed tries: ${outcome.reason}`.slice(0, 500),
+          },
         });
         return;
       }
@@ -333,7 +370,10 @@ export class CampaignExecutionService implements OnModuleInit {
       // read the row this tick can claim it again.
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
-        data: { nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS) },
+        data: {
+          nextSendAt: new Date(Date.now() + RETRY_BACKOFF_MS),
+          waitReason: `Last try failed (${priorFailures + 1} of ${MAX_STEP_ATTEMPTS}): ${outcome.reason}`.slice(0, 500),
+        },
       });
       this.logger.warn(
         `Enrollment ${enrollment.id} step ${currentStep.stepOrder} will retry (attempt ${priorFailures + 2}/${MAX_STEP_ATTEMPTS}): ${outcome.reason}`,
@@ -353,7 +393,11 @@ export class CampaignExecutionService implements OnModuleInit {
       });
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
-        data: { status: 'PAUSED', nextSendAt: null },
+        data: {
+          status: 'PAUSED',
+          nextSendAt: null,
+          waitReason: `Paused, cannot reach this person: ${outcome.reason}`.slice(0, 500),
+        },
       });
       this.logger.warn(
         `Enrollment ${enrollment.id} step ${currentStep.stepOrder} paused, recipient cannot be reached: ${outcome.reason}`,
@@ -367,7 +411,7 @@ export class CampaignExecutionService implements OnModuleInit {
       // lead is exactly where it was, just later.
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
-        data: { nextSendAt: outcome.retryAt },
+        data: { nextSendAt: outcome.retryAt, waitReason: `Waiting: ${outcome.reason}`.slice(0, 500) },
       });
       this.logger.log(
         `Enrollment ${enrollment.id} step ${currentStep.stepOrder} deferred to ` +
@@ -438,6 +482,7 @@ export class CampaignExecutionService implements OnModuleInit {
           currentStepOrder: currentStep.stepOrder,
           nextSendAt,
           lastContactAt: outcome.kind === 'SENT' ? new Date() : enrollment.lastContactAt,
+          waitReason: null,
         },
       });
     } else {
@@ -450,6 +495,7 @@ export class CampaignExecutionService implements OnModuleInit {
           completedAt: new Date(),
           nextSendAt: null,
           lastContactAt: outcome.kind === 'SENT' ? new Date() : enrollment.lastContactAt,
+          waitReason: null,
         },
       });
     }
@@ -476,7 +522,7 @@ export class CampaignExecutionService implements OnModuleInit {
     const nextSendAt = await this.planSendAt(enrollment, nextStep, new Date(Math.max(planned.getTime(), ...floors)));
     await this.prisma.campaignEnrollment.update({
       where: { id: enrollment.id },
-      data: { currentStepOrder: step.stepOrder, nextSendAt },
+      data: { currentStepOrder: step.stepOrder, nextSendAt, waitReason: null },
     });
     this.logger.log(`Enrollment ${enrollment.id} passed over switched-off step ${step.stepOrder}`);
   }
@@ -494,7 +540,22 @@ export class CampaignExecutionService implements OnModuleInit {
    * Set EMAIL_HOURLY_LIMIT to raise this once the Mailgun account is off
    * probation and the domain is warmed.
    */
+  /**
+   * The email ceiling as last looked up in this run, kept only once it says
+   * wait: every email row after the first in a full run gets the same answer
+   * without two more counts each. Cleared at the start of every run.
+   */
+  private emailThrottleCache: { at: number; outcome: StepOutcome } | null = null;
+
   private async emailThrottle(): Promise<StepOutcome | null> {
+    const cached = this.emailThrottleCache;
+    if (cached && Date.now() - cached.at < 60 * 1000) return cached.outcome;
+    const outcome = await this.emailThrottleLookup();
+    if (outcome) this.emailThrottleCache = { at: Date.now(), outcome };
+    return outcome;
+  }
+
+  private async emailThrottleLookup(): Promise<StepOutcome | null> {
     const daily = await this.emailWindowThrottle(
       'daily', 'day',
       24 * 60 * 60 * 1000,
@@ -720,7 +781,15 @@ export class CampaignExecutionService implements OnModuleInit {
       // quietly lift the total we send. Split it per domain if Dig Deeper
       // volume ever makes the shared ceiling the binding constraint.
       const throttle = await this.emailThrottle();
-      if (throttle) return throttle;
+      if (throttle) {
+        // Spread the waiting rows over half an hour after capacity frees,
+        // rather than every one of them due in the same minute.
+        if (throttle.kind !== 'DEFERRED') return throttle;
+        return {
+          ...throttle,
+          retryAt: new Date(throttle.retryAt.getTime() + spreadMinutes(enrollment.id, 30) * 60 * 1000),
+        };
+      }
 
       // A person's link unsubscribes that person, not the claimant.
       const unsubUrl = this.mailerService.buildUnsubscribeUrl(lead.id, heir?.id);

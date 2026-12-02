@@ -223,6 +223,12 @@ export class CampaignsController {
     return this.enrollmentService.pauseEnrollment(enrollmentId);
   }
 
+  /** Send now (active row) or Retry (paused row): run its step straight away, every check still applied. */
+  @Post('campaigns/enrollments/:enrollmentId/send-now')
+  async sendNow(@Param('enrollmentId') enrollmentId: string) {
+    return this.enrollmentService.sendNow(enrollmentId);
+  }
+
   @Patch('campaigns/enrollments/:enrollmentId/resume')
   async resumeEnrollment(@Param('enrollmentId') enrollmentId: string) {
     return this.enrollmentService.resumeEnrollment(enrollmentId);

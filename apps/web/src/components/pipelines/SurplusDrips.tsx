@@ -36,6 +36,8 @@ export interface DripEnrollment {
   currentStepOrder: number;
   nextSendAt: string | null;
   toEmail: string | null;
+  /** Why it is waiting or paused, in the sender's words. */
+  waitReason?: string | null;
   campaign: { id: string; name: string; steps?: { channel: string }[] };
   messageLogs?: { status: string; sentAt: string }[];
 }
@@ -199,7 +201,38 @@ export function PersonDrips({
             <span style={{ fontWeight: 600 }}>Drip: {e.campaign.name}</span>
             <span style={{ color: s.tone }}>{s.text}</span>
             {e.toEmail && <span style={{ color: 'var(--faint)' }}>emailing {e.toEmail}</span>}
+            {e.waitReason && (e.status === 'ACTIVE' || e.status === 'PAUSED') && (
+              <span style={{ color: 'var(--amber)', flexBasis: '100%', fontSize: 11 }}>{e.waitReason}</span>
+            )}
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+              {(e.status === 'ACTIVE' || e.status === 'PAUSED') && (
+                <button
+                  type="button"
+                  className="dc-wp-btn"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  disabled={busy || !!blocked}
+                  title={blocked ? `${name} is ${blocked}` : 'Send the next step now. Send hours, the email limit and opt-outs still apply.'}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      const res = await campaignsAPI.sendNow(e.id);
+                      say(
+                        res.data?.sent
+                          ? `Sent the next ${e.campaign.name} step to ${name}`
+                          : res.data?.waitReason || `${e.campaign.name} for ${name} is queued`,
+                      );
+                      reload();
+                    } catch (err: any) {
+                      say(err?.response?.data?.message || 'That did not work');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {e.status === 'PAUSED' ? 'Retry' : 'Send now'}
+                </button>
+              )}
               {e.status === 'ACTIVE' && (
                 <button
                   type="button"
