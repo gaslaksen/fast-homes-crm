@@ -228,6 +228,13 @@ export class CampaignEnrollmentService {
       nextSendAt = new Date(enrolledAt.getTime());
       nextSendAt.setDate(nextSendAt.getDate() + (firstStep.delayDays ?? 0));
       nextSendAt.setHours(nextSendAt.getHours() + (firstStep.delayHours ?? 0));
+      // Into the recipient's daytime: enrolling somebody at 10 PM queues the
+      // first message for the morning, not the next cron tick.
+      nextSendAt = await this.execution.planSendAt(
+        { id: existing?.id ?? `${campaignId}:${leadId}:${recipientKey}`, leadId, heirId },
+        firstStep,
+        nextSendAt,
+      );
     }
 
     if (existing) {
@@ -329,7 +336,7 @@ export class CampaignEnrollmentService {
 
     const enrollments = await this.prisma.campaignEnrollment.findMany({
       where: { campaignId, status: 'ACTIVE', nextSendAt: { not: null } },
-      select: { id: true, enrolledAt: true, currentStepOrder: true, nextSendAt: true },
+      select: { id: true, leadId: true, heirId: true, enrolledAt: true, currentStepOrder: true, nextSendAt: true },
     });
 
     const now = new Date();
@@ -343,8 +350,10 @@ export class CampaignEnrollmentService {
       );
       if (!nextStep) { skipped++; continue; }
 
-      const nextSendAt = this.laterSendAt(nextStep, e.enrolledAt, e.nextSendAt, now);
-      if (!nextSendAt) { skipped++; continue; }
+      const later = this.laterSendAt(nextStep, e.enrolledAt, e.nextSendAt, now);
+      if (!later) { skipped++; continue; }
+      // Into the recipient's daytime, which only ever moves it later still.
+      const nextSendAt = await this.execution.planSendAt(e, nextStep, later);
 
       const claimed = await this.prisma.campaignEnrollment.updateMany({
         where: { id: e.id, nextSendAt: e.nextSendAt },
@@ -477,7 +486,11 @@ export class CampaignEnrollmentService {
     if (!nextStep) {
       Object.assign(data, { status: 'COMPLETED', completedAt: new Date(), nextSendAt: null });
     } else if (!current.nextSendAt) {
-      data.nextSendAt = this.execution.calculateNextSendAt(nextStep, current.enrolledAt);
+      data.nextSendAt = await this.execution.planSendAt(
+        current,
+        nextStep,
+        this.execution.calculateNextSendAt(nextStep, current.enrolledAt),
+      );
     }
     const enrollment = await this.prisma.campaignEnrollment.update({
       where: { id: enrollmentId },
@@ -507,7 +520,7 @@ export class CampaignEnrollmentService {
 
     const paused = await this.prisma.campaignEnrollment.findMany({
       where: { campaignId, status: 'PAUSED' },
-      select: { id: true, leadId: true, enrolledAt: true, currentStepOrder: true },
+      select: { id: true, leadId: true, heirId: true, enrolledAt: true, currentStepOrder: true },
     });
 
     let resumed = 0;
@@ -528,7 +541,7 @@ export class CampaignEnrollmentService {
         where: { id: e.id },
         data: {
           status: 'ACTIVE',
-          nextSendAt: this.execution.calculateNextSendAt(nextStep, e.enrolledAt),
+          nextSendAt: await this.execution.planSendAt(e, nextStep, this.execution.calculateNextSendAt(nextStep, e.enrolledAt)),
         },
       });
       await this.logActivity(

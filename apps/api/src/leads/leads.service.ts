@@ -1,5 +1,8 @@
 import { Injectable, Inject, forwardRef, Logger, Optional, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { OptOutService } from '../opt-out/opt-out.service';
+import { SendHoursService } from '../send-hours/send-hours.service';
+import { SEND_HOURS } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { TouchService } from './touch.service';
 import {
@@ -69,6 +72,8 @@ export class LeadsService {
     private touch: TouchService,
     /** The one opt-out. Optional only so specs can build the service bare. */
     @Optional() private optOut?: OptOutService,
+    /** Recipient-local send hours. Optional only so specs can build the service bare. */
+    @Optional() private sendHours?: SendHoursService,
   ) {}
 
   private get optOutService(): OptOutService {
@@ -246,6 +251,20 @@ export class LeadsService {
       // Use default delay
     }
 
+    // Recipient-local send hours. A lead that arrives at night gets its first
+    // text in their morning. That wait is far too long for a timer (a deploy
+    // would lose it), so it is written to the lead and sendHeldOutreach
+    // picks it up.
+    if (delay > DEMO_OUTREACH_DELAY_MS && this.sendHours) {
+      const due = new Date(Date.now() + delay);
+      const sendAt = await this.sendHours.sendTime({ leadId }, due, SEND_HOURS, leadId).catch(() => due);
+      if (sendAt.getTime() > due.getTime()) {
+        await this.prisma.lead.update({ where: { id: leadId }, data: { outreachDueAt: sendAt } });
+        this.logger.log(`Initial outreach for lead ${leadId} held until ${sendAt.toISOString()} (outside send hours)`);
+        return;
+      }
+    }
+
     this.logger.log(`Scheduling initial outreach for lead ${leadId} in ${delay}ms`);
 
     const fire = async () => {
@@ -266,6 +285,38 @@ export class LeadsService {
     } else {
       setTimeout(fire, delay);
     }
+  }
+
+  /**
+   * Send the first texts held overnight (scheduleInitialOutreach). Every five
+   * minutes; each lead is claimed by clearing outreachDueAt only if it is
+   * unchanged, so the second API replica cannot send it again.
+   * sendInitialOutreach itself re-checks that auto-respond is allowed and
+   * that nobody has texted the lead since.
+   */
+  @Cron('*/5 * * * *')
+  async sendHeldOutreach(now = new Date()) {
+    const due = await this.prisma.lead.findMany({
+      where: { outreachDueAt: { lte: now } },
+      select: { id: true, outreachDueAt: true },
+      orderBy: { outreachDueAt: 'asc' },
+      take: 25,
+    });
+    let sent = 0;
+    for (const lead of due) {
+      const claimed = await this.prisma.lead.updateMany({
+        where: { id: lead.id, outreachDueAt: lead.outreachDueAt },
+        data: { outreachDueAt: null },
+      });
+      if (claimed.count === 0) continue;
+      try {
+        if (await this.messagesService.sendInitialOutreach(lead.id)) sent++;
+      } catch (err: any) {
+        this.logger.error(`Held initial outreach failed for lead ${lead.id}: ${err.message}`);
+      }
+    }
+    if (due.length) this.logger.log(`Held initial outreach: ${sent} sent of ${due.length} due`);
+    return { due: due.length, sent };
   }
 
   /**

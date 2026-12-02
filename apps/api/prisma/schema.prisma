@@ -301,6 +301,9 @@ model Lead {
   /// unsubscribe link), 'call' (said so on a call) or 'team' (a person ticked
   /// the box). A START text undoes only 'text'. Written by OptOutService.
   optOutSource      String?
+  /// The first text to a new lead, held because the lead arrived outside
+  /// 9 AM to 8 PM in their own time. A cron sends it then (LeadsService).
+  outreachDueAt     DateTime?
   autoRespond       Boolean  @default(true)
   autoResponseCount Int      @default(0)
   autoResponseDate  DateTime?
@@ -414,6 +417,7 @@ model Lead {
   @@index([organizationId, createdAt])
   @@index([organizationId, lastTouchedAt])
   @@index([organizationId, propertyState])
+  @@index([outreachDueAt])
   @@index([organizationId, scoreBand])
   @@index([organizationId, source])
   @@index([organizationId, profitBucket, status])

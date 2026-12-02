@@ -18,6 +18,8 @@ import { isSignedStage } from '../surplus/surplus-progress.util';
 import { DisclosureContext, DisclosureHoldException, disclosureHolds } from '../surplus/surplus-disclosure.util';
 import { formatPhoneNumber } from '@fast-homes/shared';
 import { OptOutService } from '../opt-out/opt-out.service';
+import { SendHoursService } from '../send-hours/send-hours.service';
+import { SEND_HOURS, isAllowed, sendTimeFor } from '../send-hours/send-hours.util';
 import { isCarrierStop, isOptOutReply } from '../opt-out/opt-out.util';
 import { dealFitFlags, propertyContextForPrompt } from '../leads/property-fit.util';
 import { htmlToText, normalizeEditorHtml } from './html-to-text.util';
@@ -26,69 +28,10 @@ const MAX_AUTO_RESPONSES_PER_DAY = 20;
 const AUTO_RESPONSE_DELAY_MS = 180_000;       // 3 minutes — wait for seller to finish typing
 const DEMO_AUTO_RESPONSE_DELAY_MS = 2_000;    // 2 seconds in demo mode
 
-// Quiet hours: do not auto-respond between midnight and 6 AM ET.
-// We use ET as a conservative default (most US sellers). If a message arrives inside quiet
-// hours we acknowledge it immediately with a brief "we'll be in touch" note and
-// schedule the actual AI response for 6 AM ET.
-const QUIET_HOUR_START =  0; // midnight
-const QUIET_HOUR_END   =  6; // 6 AM
-
-/**
- * Return true if the current time (ET) is inside quiet hours.
- * We use Intl.DateTimeFormat to get the actual ET hour so daylight saving
- * is handled automatically without any extra library.
- */
-function isQuietHours(): boolean {
-  const hour = parseInt(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York',
-      hour: 'numeric',
-      hour12: false,
-    }).format(new Date()),
-    10,
-  );
-  // When start < end the window doesn't cross midnight (e.g. 0–6): use AND.
-  // When start > end the window crosses midnight (e.g. 21–6): use OR.
-  if (QUIET_HOUR_START < QUIET_HOUR_END) {
-    return hour >= QUIET_HOUR_START && hour < QUIET_HOUR_END;
-  } else {
-    return hour >= QUIET_HOUR_START || hour < QUIET_HOUR_END;
-  }
-}
-
-/**
- * Return the number of milliseconds until 6 AM ET.
- */
-function msUntilMorning(): number {
-  const now = new Date();
-  // Build today at 6 AM ET
-  const etFormatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-  });
-  const parts = etFormatter.formatToParts(now);
-  const p: Record<string, string> = {};
-  for (const { type, value } of parts) p[type] = value;
-  // Construct "today at 6 AM ET" in UTC via ISO string trick
-  const etMidnightStr = `${p.year}-${p.month}-${p.day}T06:00:00`;
-  // Use Intl to detect offset
-  const etOffsetFormatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    timeZoneName: 'shortOffset',
-  });
-  const offsetStr = etOffsetFormatter.formatToParts(now).find(x => x.type === 'timeZoneName')?.value || 'GMT-4';
-  const offsetMatch = offsetStr.match(/GMT([+-]\d+)/);
-  const offsetHours = offsetMatch ? parseInt(offsetMatch[1], 10) : -4;
-  // The offset needs two digits: "-4:00" is not a valid ISO offset, the Date
-  // came out invalid, and setTimeout(NaN) sent the "morning" reply at once.
-  const offset = `${offsetHours >= 0 ? '+' : '-'}${String(Math.abs(offsetHours)).padStart(2, '0')}:00`;
-  const targetUtc = new Date(`${etMidnightStr}${offset}`);
-  // If 8 AM ET today has already passed, use tomorrow
-  if (targetUtc.getTime() <= now.getTime()) {
-    targetUtc.setDate(targetUtc.getDate() + 1);
-  }
-  return targetUtc.getTime() - now.getTime();
-}
+// Send hours: an AI reply goes out only between 9 AM and 8 PM in the
+// recipient's own time (SendHoursService). A text that arrives outside them
+// gets the short acknowledgment at once, since it answers what they just
+// sent, and the AI reply waits for their morning.
 
 /**
  * Build a brief "after-hours acknowledgment" message — tells the seller we
@@ -128,6 +71,8 @@ export class MessagesService {
     private progress?: SurplusProgressService,
     /** The one opt-out. Optional only so specs can build the service bare. */
     private optOut?: OptOutService,
+    /** Recipient-local send hours. Optional only so specs can build the service bare. */
+    private sendHours?: SendHoursService,
   ) {
     this.smsProvider = createSmsProvider(this.config);
     this.twilioNumber = this.config.get<string>('TWILIO_PHONE_NUMBER') || '';
@@ -1479,11 +1424,19 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
       this.logger.log(`⏱️  Cancelled previous pending auto-response for lead ${leadId} (new message arrived)`);
     }
 
-    // ── Quiet-hours check ──────────────────────────────────────────────────────
-    // In demo mode we skip quiet-hours so demos don't get blocked.
-    if (!isDemoMode && isQuietHours()) {
-      const msUntil = msUntilMorning();
-      this.logger.log(`🌙 Quiet hours — scheduling auto-response for lead ${leadId} at 6 AM ET (~${Math.round(msUntil / 60000)} min)`);
+    // ── Send hours ─────────────────────────────────────────────────────────────
+    // Checked at the time the reply would go, in every zone the person may be
+    // in. Demo mode skips it so demos are not blocked.
+    const zones = !isDemoMode && this.sendHours
+      ? await this.sendHours.zonesFor({ leadId, phone: await this.replyToFor(leadId) }).catch(() => null)
+      : null;
+    const due = new Date(Date.now() + delay);
+    if (zones && !isAllowed(due, zones)) {
+      const sendAt = sendTimeFor(due, zones, SEND_HOURS, leadId);
+      const msUntil = Math.max(delay, sendAt.getTime() - Date.now());
+      this.logger.log(
+        `🌙 Outside send hours for lead ${leadId} (${zones.join(', ')}): auto-response at ${sendAt.toISOString()} (~${Math.round(msUntil / 60000)} min)`,
+      );
 
       // Send an immediate acknowledgment so the seller knows we received their
       // message. Only when the morning reply it promises will actually go out:

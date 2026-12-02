@@ -189,6 +189,20 @@ Opt-outs (every pipeline):
 - Any new send path checks the opt-out of whoever it reaches: the claimant's
   `doNotContact`, or the case person's own `doNotCall`.
 
+Send hours (every pipeline):
+
+- Automated texts, emails and AI calls go out only between 9 AM and 8 PM in
+  the recipient's own time (`apps/api/src/send-hours/`). Their zones come from
+  the state (Florida: the ZIP) of their address and the area code of the
+  number; the time must be allowed in every zone those point to, and with
+  nothing known every mainland zone counts.
+- Drip sends are checked at the moment of sending (a send outside the hours
+  is DEFERRED, not skipped) and planned into the hours. A step's own window
+  can narrow the hours, never widen them.
+- Anything held overnight longer than a few minutes is written to the
+  database and picked up by a cron, never left on a timer (a deploy kills
+  timers). Messages a person sends by hand are not limited.
+
 Other pipelines and companies:
 
 - Foreclosures and Tax Sales have no automated outreach. Foreclosure leads are

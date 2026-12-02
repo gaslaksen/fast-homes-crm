@@ -8,6 +8,8 @@ import {
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import * as os from 'os';
+import { SendHoursService } from '../send-hours/send-hours.service';
+import { effectiveWindow, isAllowed, sendTimeFor } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagesService } from '../messages/messages.service';
 import { LeadsService } from '../leads/leads.service';
@@ -103,7 +105,32 @@ export class CampaignExecutionService implements OnModuleInit {
     @Inject(forwardRef(() => LeadsService))
     private leadsService: LeadsService,
     private mailerService: MailerService,
+    /**
+     * Recipient-local send hours. Optional only so specs can build the
+     * service bare (their clocks would otherwise depend on the time of day
+     * the suite runs); the module is global, so Nest always injects it.
+     */
+    private sendHours?: SendHoursService,
   ) {}
+
+  /**
+   * When a send planned for `at` may go: inside 9 AM to 8 PM in every zone
+   * the recipient may be in, narrowed by the step's own window. Sends moved
+   * out of the night are spread across the first hour by enrollment id.
+   */
+  async planSendAt(
+    enrollment: { id: string; leadId: string; heirId?: string | null },
+    step: { sendWindowStart?: string | null; sendWindowEnd?: string | null },
+    at: Date,
+  ): Promise<Date> {
+    if (!this.sendHours) return at;
+    return this.sendHours.sendTime(
+      { leadId: enrollment.leadId, heirId: enrollment.heirId ?? null },
+      at,
+      effectiveWindow(step.sendWindowStart, step.sendWindowEnd),
+      enrollment.id,
+    );
+  }
 
   async onModuleInit() {
     // Old seed campaign deactivation removed — enrollment is now controlled
@@ -362,6 +389,9 @@ export class CampaignExecutionService implements OnModuleInit {
       if (nextSendAt < minNext) {
         nextSendAt = minNext;
       }
+      // Then into the recipient's daytime. Last, so the hour gap above can
+      // never push a 7:30 PM send to 8:30 PM.
+      nextSendAt = await this.planSendAt(enrollment, nextStep, nextSendAt);
 
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
@@ -404,7 +434,7 @@ export class CampaignExecutionService implements OnModuleInit {
     const floors = [Date.now()];
     if (enrollment.lastContactAt) floors.push(new Date(enrollment.lastContactAt).getTime() + 60 * 60 * 1000);
     const planned = this.calculateNextSendAt(nextStep, enrollment.enrolledAt);
-    const nextSendAt = new Date(Math.max(planned.getTime(), ...floors));
+    const nextSendAt = await this.planSendAt(enrollment, nextStep, new Date(Math.max(planned.getTime(), ...floors)));
     await this.prisma.campaignEnrollment.update({
       where: { id: enrollment.id },
       data: { currentStepOrder: step.stepOrder, nextSendAt },
@@ -524,6 +554,24 @@ export class CampaignExecutionService implements OnModuleInit {
       if (!heir) return { kind: 'SKIPPED', reason: `case person ${enrollment.heirId} no longer exists` };
       const blocked = heirBlockedReason(heir);
       if (blocked) return { kind: 'SKIPPED', reason: blocked };
+    }
+
+    // Recipient-local send hours, checked at the moment of sending. Planning
+    // aims inside them too, but retries, the hold, the backlog spread and a
+    // campaign switched back on can all bring a send due at night. A held
+    // send keeps its step and its attempt budget; it is just later.
+    if (this.sendHours) {
+      const window = effectiveWindow(currentStep.sendWindowStart, currentStep.sendWindowEnd);
+      const textTo = currentStep.channel === 'TEXT' ? (heir ? heirTextNumber(heir) : lead.sellerPhone) : null;
+      const zones = await this.sendHours.zonesFor({ leadId: lead.id, heirId: enrollment.heirId ?? null, phone: textTo });
+      const now = new Date();
+      if (!isAllowed(now, zones, window)) {
+        return {
+          kind: 'DEFERRED',
+          reason: `outside send hours where the recipient is (${zones.join(', ')})`,
+          retryAt: sendTimeFor(now, zones, window, enrollment.id),
+        };
+      }
     }
 
     if (currentStep.channel === 'TEXT' && heir) {
@@ -757,41 +805,15 @@ export class CampaignExecutionService implements OnModuleInit {
    * If `enrollmentStart` is omitted (legacy callers), falls back to "now"
    * which preserves the old behavior.
    */
-  calculateNextSendAt(
-    step: any,
-    enrollmentStart?: Date,
-    timezone = 'America/Chicago',
-  ): Date {
+  calculateNextSendAt(step: any, enrollmentStart?: Date): Date {
     const base = enrollmentStart ? new Date(enrollmentStart.getTime()) : new Date();
     const next = new Date(base.getTime());
     next.setDate(next.getDate() + (step.delayDays ?? 0));
     next.setHours(next.getHours() + (step.delayHours ?? 0));
-
-    if (step.sendWindowStart && step.sendWindowEnd) {
-      const [startH, startM] = step.sendWindowStart.split(':').map(Number);
-      const [endH, endM] = step.sendWindowEnd.split(':').map(Number);
-
-      // Compare in the user's local timezone, not UTC
-      const localTimeStr = next.toLocaleString('en-US', { timeZone: timezone });
-      const localNow = new Date(localTimeStr);
-      const localMinutes = localNow.getHours() * 60 + localNow.getMinutes();
-      const startMinutes = startH * 60 + startM;
-      const endMinutes = endH * 60 + endM;
-
-      if (localMinutes < startMinutes || localMinutes > endMinutes) {
-        // Calculate UTC offset: difference between UTC hours and local hours
-        const offsetMs = next.getTime() - localNow.getTime();
-
-        if (localMinutes > endMinutes) {
-          next.setDate(next.getDate() + 1);
-        }
-        // Set local time then shift back to UTC
-        const localTarget = new Date(next);
-        localTarget.setHours(startH, startM, 0, 0);
-        return new Date(localTarget.getTime() + offsetMs);
-      }
-    }
-
+    // The step's send window is applied by planSendAt, in the recipient's own
+    // time. It used to be applied here in Chicago time, and an evening send
+    // past the window landed a day later than meant.
     return next;
   }
+
 }
