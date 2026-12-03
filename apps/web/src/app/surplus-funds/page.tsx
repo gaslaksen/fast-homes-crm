@@ -15,6 +15,7 @@ import { authAPI, surplusAPI } from '@/lib/api';
 import { isRealPropertyAddress } from '@/lib/surplus-address';
 import { dueLabel, isOverdue } from '@/lib/dates';
 import { SURPLUS_DEAD_REASONS } from '@/lib/surplus-dead';
+import { LETTERS_CALL_DAY, LETTERS_FROM_DAY, LETTERS_TO_DAY, letterDayLabel } from '@/lib/letter-day';
 import '@/components/pipelines/pipeline-board.css';
 import {
   CHIP,
@@ -538,6 +539,110 @@ const RATINGS: [string, string, string][] = [
 ];
 const RATING_CHIP: Record<string, { bg: string; fg: string }> = { A: CHIP.red, B: CHIP.amber };
 
+/** Y or N, green or faint, for the Letters view's yes/no columns. */
+function YesNo({ yes, partial, title }: { yes: boolean; partial?: string; title?: string }) {
+  return (
+    <span title={title} style={{ fontSize: 12, fontWeight: 600, color: yes ? 'var(--mint)' : 'var(--faint)' }}>
+      {partial || (yes ? 'Y' : 'N')}
+    </span>
+  );
+}
+
+/**
+ * The Letters view's table: A and B Tier cases between day 50 and day 110
+ * after the sale. A property with several claimants says how many of them a
+ * column is true for, since each claimant gets their own letter.
+ */
+const LETTER_COLUMNS: PipelineColumn<any>[] = [
+  SURPLUS_COLUMNS.find((c) => c.key === 'property')!,
+  {
+    key: 'age',
+    label: 'Days since sale',
+    align: 'right',
+    width: '96px',
+    nowrap: true,
+    sortable: true,
+    render: (r) =>
+      r.daysSinceSale == null ? (
+        <span style={{ color: 'var(--faint)', fontSize: 12 }}>unknown</span>
+      ) : (
+        <span
+          style={{ fontWeight: 600, color: r.daysSinceSale >= LETTERS_CALL_DAY ? 'var(--mint)' : 'var(--text)' }}
+          title={r.saleDate ? `Sold ${fmtDay(r.saleDate)}` : undefined}
+        >
+          {r.daysSinceSale}d
+          {r.daysSinceSale >= LETTERS_CALL_DAY && (
+            <span style={{ display: 'block', fontSize: 10.5 }}>ready to call</span>
+          )}
+        </span>
+      ),
+  },
+  {
+    key: 'rating',
+    label: 'Tier',
+    width: '64px',
+    render: (r) =>
+      r.reviewRating && RATING_CHIP[r.reviewRating] ? (
+        <span
+          className="dc-tag"
+          title={r.reviewReason || undefined}
+          style={{ background: RATING_CHIP[r.reviewRating].bg, color: RATING_CHIP[r.reviewRating].fg }}
+        >
+          {r.reviewRating}
+        </span>
+      ) : null,
+  },
+  {
+    key: 'addressVerified',
+    label: 'Address verified',
+    width: '96px',
+    render: (r) => {
+      const cs: any[] = r.claimants || [];
+      const n = cs.filter((c) => c.mailingAddressVerified).length;
+      return (
+        <YesNo
+          yes={cs.length > 0 && n === cs.length}
+          partial={cs.length > 1 && n > 0 && n < cs.length ? `${n} of ${cs.length}` : undefined}
+          title="Ticked on the file once somebody has checked the mailing address"
+        />
+      );
+    },
+  },
+  {
+    key: 'claimFiled',
+    label: 'Claim filed',
+    width: '84px',
+    render: (r) => (
+      <YesNo
+        yes={(r.claimants || []).some((c: any) => c.claimFiled)}
+        title="Our claim is filed: the stage is Claim Filed or later"
+      />
+    ),
+  },
+  {
+    key: 'letterSent',
+    label: 'Letter sent',
+    width: '130px',
+    nowrap: true,
+    render: (r) => {
+      const cs: any[] = r.claimants || [];
+      const sent = cs.filter((c) => c.letterMailedAt);
+      if (!sent.length) return <span style={{ fontSize: 12, color: 'var(--amber)', fontWeight: 600 }}>Not sent</span>;
+      const latest = sent.map((c) => c.letterMailedAt).sort().pop();
+      return (
+        <div style={{ fontSize: 12 }}>
+          {letterDayLabel(latest)}
+          {cs.length > 1 && sent.length < cs.length && (
+            <div style={{ fontSize: 11, color: 'var(--amber)' }}>
+              {sent.length} of {cs.length} claimants
+            </div>
+          )}
+        </div>
+      );
+    },
+  },
+];
+
 const QUEUE_HELP: Record<string, string> = {
   call: 'A callable number and a claim still open. Pick up the phone.',
   likely:
@@ -832,6 +937,8 @@ export default function SurplusFundsPage() {
     collected: 0,
     feesEarned: 0,
     recoveries: 0,
+    /** The Letters tab and its two chips. */
+    letters: { total: 0, notSent: 0, pastCallDay: 0 } as { total: number; notSent: number; pastCallDay: number },
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -942,6 +1049,45 @@ export default function SurplusFundsPage() {
   const [noticeUsage, setNoticeUsage] = useState<NoticeUsage | null>(null);
   /** The A Tier / B Tier button: the docket review rating. */
   const [ratingQ, setRatingQ] = useState<string | null>(null);
+  /**
+   * The Letters tab: A and B Tier between day 50 and day 110 after the sale,
+   * every one on a single page. Its own view rather than a queue, so Reset,
+   * the early toggle and paging leave it alone, and remembered in the
+   * browser so it is still open after a reload.
+   */
+  const [lettersView, setLettersViewState] = useState(false);
+  const [lettersNotSent, setLettersNotSent] = useState(false);
+  const [lettersPastCallDay, setLettersPastCallDay] = useState(false);
+  useEffect(() => {
+    try {
+      setLettersViewState(localStorage.getItem('dc-surplus-letters-view') === '1');
+      setLettersNotSent(localStorage.getItem('dc-surplus-letters-not-sent') === '1');
+      setLettersPastCallDay(localStorage.getItem('dc-surplus-letters-past-100') === '1');
+    } catch {
+      /* defaults are fine */
+    }
+  }, []);
+  const remember = (key: string, on: boolean) => {
+    try {
+      localStorage.setItem(key, on ? '1' : '0');
+    } catch {
+      /* not remembered, still applied */
+    }
+  };
+  const setLettersView = (on: boolean) => {
+    setLettersViewState(on);
+    remember('dc-surplus-letters-view', on);
+    // A column sort picked on the other table means nothing on this one.
+    setColSort(null);
+  };
+  const toggleLettersNotSent = () => {
+    remember('dc-surplus-letters-not-sent', !lettersNotSent);
+    setLettersNotSent(!lettersNotSent);
+  };
+  const toggleLettersPastCallDay = () => {
+    remember('dc-surplus-letters-past-100', !lettersPastCallDay);
+    setLettersPastCallDay(!lettersPastCallDay);
+  };
   /** The bulk Mark dead form: a reason is required. */
   const [deadOpen, setDeadOpen] = useState(false);
   const [deadReason, setDeadReason] = useState('');
@@ -1008,7 +1154,7 @@ export default function SurplusFundsPage() {
   // Paging. The filters as one key: any change to them goes back to page 1,
   // set during render rather than in an effect so the fetch never runs once
   // with the old page first.
-  const filterKey = JSON.stringify([q, queueQ, ratingQ, stageQ, ctype, county, band, chipQ, ageQ, lienWin, hideDead, hideDnc, sort, colSort?.key, colSort?.dir, underYear, hideEarly, batchQ?.id, mineQ]);
+  const filterKey = JSON.stringify([q, queueQ, ratingQ, stageQ, ctype, county, band, chipQ, ageQ, lienWin, hideDead, hideDnc, sort, colSort?.key, colSort?.dir, underYear, hideEarly, batchQ?.id, mineQ, lettersView, lettersNotSent, lettersPastCallDay]);
   const [pageAt, setPageAt] = useState<{ key: string; page: number }>({ key: filterKey, page: 1 });
   const page = pageAt.key === filterKey ? pageAt.page : 1;
   const setPage = (n: number) => setPageAt({ key: filterKey, page: n });
@@ -1048,7 +1194,21 @@ export default function SurplusFundsPage() {
     if (!quiet) setLoading(true);
     setError(null);
     try {
-      const res = await surplusAPI.list({
+      const res = await surplusAPI.list(lettersView ? {
+        // The Letters view asks for its own slice, all of it on one page.
+        // The board's queue, rating, early and age cuts do not apply.
+        letters: true,
+        lettersNotSent: lettersNotSent || undefined,
+        lettersPastCallDay: lettersPastCallDay || undefined,
+        search: q || undefined,
+        county,
+        hideDead: true,
+        mine: mineQ || undefined,
+        sortColumn: colSort?.key,
+        sortDir: colSort?.dir,
+        page: 1,
+        pageSize: 1000,
+      } : {
         search: q || undefined,
         queue: (!searching && queueQ) || undefined,
         rating: (!searching && ratingQ) || undefined,
@@ -1111,7 +1271,7 @@ export default function SurplusFundsPage() {
       if (seq === fetchSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterKey, q, searching, wide, queueQ, ratingQ, stageQ, ctype, county, band, chipQ, ageQ, lienWin, hideDead, hideDnc, sort, colSort, underYear, hideEarly, batchQ, mineQ, page, pageSize]);
+  }, [filterKey, q, searching, wide, queueQ, ratingQ, stageQ, ctype, county, band, chipQ, ageQ, lienWin, hideDead, hideDnc, sort, colSort, underYear, hideEarly, batchQ, mineQ, page, pageSize, lettersView, lettersNotSent, lettersPastCallDay]);
 
   const fetchStats = useCallback(async () => {
     try {
@@ -1843,15 +2003,16 @@ export default function SurplusFundsPage() {
               const queueChip = (
                 <button
                   key={k}
-                  className={`dc-tab${queueQ === k && !searching ? ' on' : ''}`}
+                  className={`dc-tab${queueQ === k && !searching && !lettersView ? ' on' : ''}`}
                   onClick={() => {
                     // Picking a queue while a search is in the box means "this
                     // queue", so the search gives way to it.
                     if (searching) {
                       setQ('');
                       setQueueQ(k);
-                    } else setQueueQ(queueQ === k ? null : k);
+                    } else setQueueQ(queueQ === k && !lettersView ? null : k);
                     setRatingQ(null);
+                    setLettersView(false);
                   }}
                   title={QUEUE_HELP[k]}
                 >
@@ -1879,13 +2040,14 @@ export default function SurplusFundsPage() {
                   return (
                     <button
                       key={`rating-${r}`}
-                      className={`dc-tab${ratingQ === r && !searching ? ' on' : ''}`}
+                      className={`dc-tab${ratingQ === r && !searching && !lettersView ? ' on' : ''}`}
                       onClick={() => {
                         if (searching) {
                           setQ('');
                           setRatingQ(r);
-                        } else setRatingQ(ratingQ === r ? null : r);
+                        } else setRatingQ(ratingQ === r && !lettersView ? null : r);
                         setQueueQ(null);
+                        setLettersView(false);
                       }}
                       title={help}
                     >
@@ -1901,6 +2063,14 @@ export default function SurplusFundsPage() {
                 }),
               ];
             })}
+            <button
+              className={`dc-tab${lettersView ? ' on' : ''}`}
+              onClick={() => setLettersView(!lettersView)}
+              title={`A and B Tier cases from day ${LETTERS_FROM_DAY} to day ${LETTERS_TO_DAY} after the sale, oldest sale first, all on one page. Move a file into A/B calling once it passes day ${LETTERS_CALL_DAY}.`}
+            >
+              Letters
+              {stats.letters && <span style={{ marginLeft: 5, opacity: 0.6 }}>{stats.letters.total}</span>}
+            </button>
             <button
               className={`dc-tab${mineQ ? ' on' : ''}`}
               onClick={() => setMineQ(!mineQ)}
@@ -2058,6 +2228,35 @@ export default function SurplusFundsPage() {
             />
           )}
 
+          {lettersView && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '4px 0 10px' }}>
+              <span style={{ fontSize: 12.5, color: 'var(--dim)' }}>
+                A and B Tier, day {LETTERS_FROM_DAY} to {LETTERS_TO_DAY} after the sale, oldest first.
+              </span>
+              <button
+                type="button"
+                className={`dc-tab${lettersNotSent ? ' on' : ''}`}
+                onClick={toggleLettersNotSent}
+                title="Only claimants nobody has written to yet"
+              >
+                Letter not sent yet
+                {stats.letters && <span style={{ marginLeft: 5, opacity: 0.6 }}>{stats.letters.notSent}</span>}
+              </button>
+              <button
+                type="button"
+                className={`dc-tab${lettersPastCallDay ? ' on' : ''}`}
+                onClick={toggleLettersPastCallDay}
+                title={`Day ${LETTERS_CALL_DAY} or later: ready to move into A/B calling`}
+              >
+                Crossed day {LETTERS_CALL_DAY}
+                {stats.letters && <span style={{ marginLeft: 5, opacity: 0.6 }}>{stats.letters.pastCallDay}</span>}
+              </button>
+              <button type="button" className="dc-tab" onClick={() => setLettersView(false)} aria-label="Close the Letters view">
+                ✕
+              </button>
+            </div>
+          )}
+
           <PipelineBoard
             rows={rows}
             keyOf={(r) => r.key}
@@ -2067,7 +2266,7 @@ export default function SurplusFundsPage() {
               dir: colSort?.dir ?? 'desc',
               onChange: (key, dir) => setColSort({ key, dir }),
             }}
-            columns={SURPLUS_COLUMNS}
+            columns={lettersView ? LETTER_COLUMNS : SURPLUS_COLUMNS}
             stages={SURPLUS_KANBAN}
             stageOf={(r) => r.stage}
             onStageChange={(r, stage) => {
@@ -2122,6 +2321,12 @@ export default function SurplusFundsPage() {
             empty={
               stats.total === 0 ? (
                 'No surplus leads yet. Import a county list (under More) to get started.'
+              ) : lettersView ? (
+                lettersNotSent || lettersPastCallDay ? (
+                  'Nothing in Letters matches those two filters right now.'
+                ) : (
+                  `No A or B Tier case is between day ${LETTERS_FROM_DAY} and day ${LETTERS_TO_DAY} after its sale right now.`
+                )
               ) : searching ? (
                 `Nothing in Dealcore matches "${q.trim()}".`
               ) : queueQ || ratingQ ? (
@@ -2153,7 +2358,12 @@ export default function SurplusFundsPage() {
             }
             toolbarLeft={
               <span>
-                {searching ? (
+                {lettersView ? (
+                  <>
+                    {total} in <b>Letters</b>
+                    {searching ? <> matching <b>&quot;{q.trim()}&quot;</b></> : null}
+                  </>
+                ) : searching ? (
                   <>
                     {total} propert{total === 1 ? 'y' : 'ies'} match <b>&quot;{q.trim()}&quot;</b> across every
                     claim
@@ -2280,7 +2490,13 @@ export default function SurplusFundsPage() {
             }
           />
 
-          <Pager page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={setPageSize} />
+          {lettersView ? (
+            <div style={{ fontSize: 12, color: 'var(--faint)', padding: '8px 2px' }}>
+              {total} propert{total === 1 ? 'y' : 'ies'}, all on this page.
+            </div>
+          ) : (
+            <Pager page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={setPageSize} />
+          )}
 
           <div style={{ height: 34 }} />
         </div>

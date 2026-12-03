@@ -148,6 +148,9 @@ export class SurplusController {
     @Query('contact') contact?: string,
     @Query('missingChannel') missingChannel?: string,
     @Query('letterDue') letterDue?: string,
+    @Query('letters') letters?: string,
+    @Query('lettersNotSent') lettersNotSent?: string,
+    @Query('lettersPastCallDay') lettersPastCallDay?: string,
     @Query('updateOverdue') updateOverdue?: string,
     @Query('estate') estate?: string,
     @Query('competingLien') competingLien?: string,
@@ -186,6 +189,9 @@ export class SurplusController {
       contact,
       missingChannel: missingChannel === 'true',
       letterDue: letterDue === 'true',
+      letters: letters === 'true',
+      lettersNotSent: lettersNotSent === 'true',
+      lettersPastCallDay: lettersPastCallDay === 'true',
       updateOverdue: updateOverdue === 'true',
       estate: estate === 'true',
       competingLien: competingLien === 'true',
@@ -1375,6 +1381,17 @@ export class SurplusController {
     const { userId, organizationId } = this.decodeToken(authHeader);
     const { ids, ...opts } = body;
     return this.surplus.markLetterMailed(ids, opts, userId, organizationId);
+  }
+
+  /**
+   * The Letter sent checkbox on the panel header: { sent: boolean }. Ticking
+   * records a letter dated today and logs a Lettered touch; unticking clears
+   * the date and logs that, keeping the letter history.
+   */
+  @Post(':id/letter-sent')
+  async letterSent(@Param('id') id: string, @Body() body: any, @Headers('authorization') authHeader?: string) {
+    const { organizationId, userId } = this.decodeToken(authHeader);
+    return this.surplus.setLetterSent(id, body?.sent !== false, organizationId || null, userId || null);
   }
 
   /**
