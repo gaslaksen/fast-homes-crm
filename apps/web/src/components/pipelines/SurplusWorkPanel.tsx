@@ -3721,23 +3721,46 @@ function LetterSentBox({
     }
   };
 
+  // When the next letter is due, beside the box, so whoever is mailing can see
+  // at a glance whether this one needs another. The board's own clock
+  // (letterDueAt, last letter plus the cadence) wins; straight after a tick,
+  // before the panel reloads, it is today plus the cadence.
+  const cadence = lead.letterCadenceDays || 14;
+  const dueAt = at
+    ? lead.letterDueAt && new Date(lead.letterDueAt).getTime() >= new Date(at).getTime()
+      ? lead.letterDueAt
+      : new Date(new Date(at).getTime() + cadence * 86_400_000).toISOString()
+    : null;
+  const overdue = !!dueAt && new Date(dueAt).getTime() <= Date.now();
+  const showNext = !!dueAt && !lead.tappedAt && !lead.mailReturned;
+
   return (
-    <label
-      title={at ? 'Uncheck to take the date off the file. You will be asked first.' : 'Tick when the letter goes out. Today is stamped and logged in Activity.'}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 5,
-        fontSize: 12,
-        whiteSpace: 'nowrap',
-        cursor: busy ? 'wait' : 'pointer',
-        color: at ? 'var(--mint)' : 'var(--dim)',
-        fontWeight: at ? 600 : 400,
-      }}
-    >
-      <input type="checkbox" checked={!!at} disabled={busy} onChange={toggle} />
-      {at ? `Letter sent ${letterDayLabel(at)}` : 'Letter sent'}
-    </label>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+      <label
+        title={at ? 'Uncheck to take the date off the file. You will be asked first.' : 'Tick when the letter goes out. Today is stamped and logged in Activity.'}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+          fontSize: 12,
+          whiteSpace: 'nowrap',
+          cursor: busy ? 'wait' : 'pointer',
+          color: at ? 'var(--mint)' : 'var(--dim)',
+          fontWeight: at ? 600 : 400,
+        }}
+      >
+        <input type="checkbox" checked={!!at} disabled={busy} onChange={toggle} />
+        {at ? `Letter sent ${letterDayLabel(at)}` : 'Letter sent'}
+      </label>
+      {showNext && (
+        <span
+          title={`Letters go out every ${cadence} days until somebody replies. Change it under Letters.`}
+          style={{ fontSize: 12, color: overdue ? 'var(--amber)' : 'var(--dim)', fontWeight: overdue ? 600 : 400 }}
+        >
+          {overdue ? `Next letter due now (${letterDayLabel(dueAt)})` : `Next letter ${letterDayLabel(dueAt)}`}
+        </span>
+      )}
+    </span>
   );
 }
 
