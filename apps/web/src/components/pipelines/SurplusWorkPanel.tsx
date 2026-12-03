@@ -15,7 +15,7 @@ import { SURPLUS_TRACE_CHANNELS, SURPLUS_TIER1_CHANNELS, TRACE_RESULTS, channelF
 import { useDialer } from '@/components/dialer/DialerContext';
 import { DNC_STATE, SURPLUS_STAGES } from './format';
 import ContactEditor from './ContactEditor';
-import SurplusHeirs, { MoveNumber, PersonLine, contactSummary, courtRecordsSearch, personConfidence } from './SurplusHeirs';
+import SurplusHeirs, { MoveNumber, PersonLine, RemoveNumber, contactSummary, courtRecordsSearch, personConfidence } from './SurplusHeirs';
 import { AddSocialProfile, FindProfilesButton, SocialProfileList } from './SurplusSocial';
 import { SOCIAL_LEAD_LABEL, rememberSocialTarget, saveToDealcoreBookmarklet, socialOpener, type SocialProfile } from '@/lib/surplus-social';
 import { fmtDate, fmtDay, money, phoneDisplay } from './format';
@@ -4079,6 +4079,14 @@ function ContactsBlock({
                 people={(lead.heirs || []).map((h) => ({ id: h.id, name: h.name, deceased: !!h.deceased }))}
                 claimant={lead.claimant}
                 claimantDeceased={!!lead.isDeceased}
+                say={say}
+                onChanged={onChanged}
+              />
+              <RemoveNumber
+                leadId={lead.id}
+                heirId={null}
+                number={p.number}
+                owner={lead.claimant}
                 say={say}
                 onChanged={onChanged}
               />

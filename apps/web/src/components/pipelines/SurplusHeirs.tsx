@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { surplusAPI } from '@/lib/api';
+import { leadsAPI, surplusAPI } from '@/lib/api';
 import { DNC_STATE, phoneDisplay, fmtDate } from './format';
 import { SURPLUS_PERSON_ROLES, SURPLUS_CONTACT_STATUSES, personRoleLabel } from '@/lib/surplus-people';
 import { rememberSocialTarget, socialSearchLinks, type SocialProfile } from '@/lib/surplus-social';
@@ -746,6 +746,15 @@ function HeirRow({
                 say={say}
                 onChanged={onChanged}
               />
+              <RemoveNumber
+                leadId={leadId}
+                heirId={h.id}
+                number={p.number}
+                phones={h.phones}
+                owner={h.name}
+                say={say}
+                onChanged={onChanged}
+              />
             </div>
           </div>
         );
@@ -1155,6 +1164,85 @@ function AddPerson({
         onAdded();
       }}
     />
+  );
+}
+
+/**
+ * The X beside "Reaches someone else": delete a number that does not belong
+ * to this person, without opening Edit contacts. Asks once. The owner chose a
+ * delete over the "Not working" mark (2026-12-03), knowing a later trace may
+ * bring the number back. Moving it to whoever it does reach is the other
+ * button.
+ *
+ * The slots are positional and shared with the skip trace, so the whole list
+ * goes back minus this one, the same save Edit contacts makes. For the
+ * claimant the list is read fresh first, so a number added since the panel
+ * opened is not lost.
+ */
+export function RemoveNumber({
+  leadId,
+  heirId,
+  number,
+  phones,
+  owner,
+  say,
+  onChanged,
+}: {
+  leadId: string;
+  /** The heir or relative the number sits on; null for the claimant. */
+  heirId: string | null;
+  number: string;
+  /** That person's numbers as shown, for an heir; the claimant's are read fresh. */
+  phones?: { number: string; type: string | null }[];
+  owner: string;
+  say: (msg: string) => void;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    if (busy) return;
+    if (!window.confirm(`Delete ${phoneDisplay(number)} from ${owner}?\n\nIt comes off their list. Texts and calls already logged stay on the thread.`)) {
+      return;
+    }
+    // Matched on the last ten digits: the panel and the contacts list do not
+    // always format a number the same way.
+    const tail = (v: string) => String(v || '').replace(/\D/g, '').slice(-10);
+    const target = tail(number);
+    setBusy(true);
+    try {
+      // The lead's contacts list also carries the relatives' numbers (those
+      // with an heirId). Only the claimant's own slots go back.
+      const list: { number: string; type: string | null }[] = heirId
+        ? phones || []
+        : ((await leadsAPI.contacts(leadId)).data?.numbers || []).filter((n: { heirId?: string | null }) => !n.heirId);
+      const kept = list.filter((n) => tail(n.number) !== target).map((n) => ({ number: n.number, type: n.type }));
+      if (kept.length === list.length) {
+        say(`${phoneDisplay(number)} is not on ${owner}'s list any more.`);
+        onChanged();
+        return;
+      }
+      if (heirId) await surplusAPI.updateHeir(heirId, { phones: kept });
+      else await leadsAPI.setContacts(leadId, { phones: kept });
+      say(`${phoneDisplay(number)} deleted from ${owner}.`);
+      onChanged();
+    } catch (e: any) {
+      say(e?.response?.data?.message || 'The number could not be deleted.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="dc-wp-btn"
+      disabled={busy}
+      onClick={remove}
+      title={`Delete this number from ${owner}`}
+      aria-label={`Delete ${phoneDisplay(number)}`}
+      style={{ padding: '4px 8px' }}
+    >
+      ✕
+    </button>
   );
 }
 
