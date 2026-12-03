@@ -2739,19 +2739,22 @@ export default function SurplusWorkPanel({
                   </>
                 )}
               </div>
+              {/* The Letter sent box for the claimant on screen, under the
+                  address so ticking it never squeezes the name column.
+                  Ticking stamps today and logs a Lettered touch; unticking
+                  asks first and keeps the letter history. */}
+              <div style={{ marginTop: 6 }}>
+                <LetterSentBox
+                  key={lead.id}
+                  lead={lead}
+                  onChanged={() => {
+                    onChanged();
+                    loadComms(true);
+                  }}
+                  say={say}
+                />
+              </div>
             </div>
-            {/* The Letter sent box for the claimant on screen. Ticking it
-                stamps today and logs a Lettered touch; unticking asks first
-                and keeps the letter history. */}
-            <LetterSentBox
-              key={lead.id}
-              lead={lead}
-              onChanged={() => {
-                onChanged();
-                loadComms(true);
-              }}
-              say={say}
-            />
             {/* Step through the filtered list without closing the panel.
                 Disabled rather than wrapping at either end, so it is obvious
                 when you have reached the last one. */}
@@ -3735,7 +3738,7 @@ function LetterSentBox({
   const showNext = !!dueAt && !lead.tappedAt && !lead.mailReturned;
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', columnGap: 10, rowGap: 2, flexWrap: 'wrap' }}>
       <label
         title={at ? 'Uncheck to take the date off the file. You will be asked first.' : 'Tick when the letter goes out. Today is stamped and logged in Activity.'}
         style={{
@@ -3755,7 +3758,7 @@ function LetterSentBox({
       {showNext && (
         <span
           title={`Letters go out every ${cadence} days until somebody replies. Change it under Letters.`}
-          style={{ fontSize: 12, color: overdue ? 'var(--amber)' : 'var(--dim)', fontWeight: overdue ? 600 : 400 }}
+          style={{ fontSize: 12, whiteSpace: 'nowrap', color: overdue ? 'var(--amber)' : 'var(--dim)', fontWeight: overdue ? 600 : 400 }}
         >
           {overdue ? `Next letter due now (${letterDayLabel(dueAt)})` : `Next letter ${letterDayLabel(dueAt)}`}
         </span>
