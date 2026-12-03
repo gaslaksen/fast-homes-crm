@@ -7,6 +7,9 @@ import { LeadPhonesService, type LeadPhone } from '../phone-numbers/lead-phones.
 // (field/score updates, photo fetches) and message activities (rendered as SMS).
 const TIMELINE_EVENT_TYPES = new Set([
   'LEAD_CREATED',
+  // The surplus panel's Letter sent checkbox, ticked and unticked.
+  'LETTERED',
+  'LETTER_UNCHECKED',
   'STATUS_CHANGED',
   'LEAD_ASSIGNED',
   'LEAD_UNASSIGNED',

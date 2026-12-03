@@ -153,7 +153,11 @@ Surplus funds (Florida overages):
 
 - The workable window is day 110 to day 365, counted from the notice date (the
   sale date when no notice has been read). Anything that spends money or puts a
-  claim in front of the team respects it (`SURPLUS_EARLY_DAYS`).
+  claim in front of the team respects it (`SURPLUS_EARLY_DAYS`). One owner
+  exception, for letters only: the board's Letters tab shows A and B Tier
+  cases from day 50 to day 110 after the SALE so letters go out early
+  (`apps/api/src/surplus/surplus-letters.util.ts`). Calling still waits for
+  the workable window.
 - Every paid lookup goes through one gate, `traceCriteria` in
   `apps/api/src/surplus/surplus-skiptrace.util.ts`. No lookup when someone
   else's claim is pending, the claim is assigned or paid out, the notice is

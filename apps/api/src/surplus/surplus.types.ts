@@ -132,6 +132,16 @@ export interface SurplusListFilters {
   missingChannel?: boolean;
   /** Only claimants due their next letter under their cadence. */
   letterDue?: boolean;
+  /**
+   * The Letters view: A and B Tier only, day 50 to day 110 after the sale,
+   * oldest sale first, one page. Ignores the queue, the early toggle and the
+   * age menu, which would otherwise hide most of it.
+   */
+  letters?: boolean;
+  /** In the Letters view, only claimants nobody has written to yet. */
+  lettersNotSent?: boolean;
+  /** In the Letters view, only cases at day 100 or later, ready for A/B calling. */
+  lettersPastCallDay?: boolean;
   /** Only signed claimants who have not heard from us in thirty days. */
   updateOverdue?: boolean;
   /**

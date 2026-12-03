@@ -109,6 +109,16 @@ import { cleanIdiClaimant, idiBatchCode } from './surplus-idi.util';
 import { ShortCache } from './short-cache.util';
 import { SurplusRowCache, rowStamp } from './surplus-row-cache.util';
 import { easternMorning } from './surplus-due.util';
+import {
+  LETTERS_CALL_DAY,
+  LETTERS_FROM_DAY,
+  LETTERS_RATINGS,
+  LETTERS_TO_DAY,
+  easternToday,
+  inLettersWindow,
+  isClaimFiledStage,
+  letterDayLabel,
+} from './surplus-letters.util';
 
 /** What toRow needs beyond the lead: per-request lookups fetched once. */
 interface RowContext {
@@ -713,6 +723,19 @@ export class SurplusService {
     if (patch.letterMailedAt !== undefined) {
       detailPatch.letterMailedAt = patch.letterMailedAt ? calendarDayToDate(String(patch.letterMailedAt)) : null;
     }
+    // The Letters view's Y/N. A tick keeps the first time and person who
+    // checked the address; an untick clears both.
+    if (patch.mailingAddressVerified !== undefined) {
+      const on = !!patch.mailingAddressVerified;
+      if (on && !d.mailingAddressVerifiedAt) {
+        detailPatch.mailingAddressVerifiedAt = new Date();
+        detailPatch.mailingAddressVerifiedByUserId = userId || null;
+      }
+      if (!on) {
+        detailPatch.mailingAddressVerifiedAt = null;
+        detailPatch.mailingAddressVerifiedByUserId = null;
+      }
+    }
 
     // The notary's dates keep their time of day: an appointment is at 2pm,
     // not on a day. The agreement date is the gate on the appointment, per
@@ -880,6 +903,11 @@ export class SurplusService {
           .join(', ');
       const before = d.ownerMailingStreet ? label(d) : '';
       if (before && before !== label(detailPatch)) replacedAddress = before;
+      // A different address has not been checked yet, whatever the old one was.
+      if (replacedAddress && patch.mailingAddressVerified === undefined) {
+        detailPatch.mailingAddressVerifiedAt = null;
+        detailPatch.mailingAddressVerifiedByUserId = null;
+      }
     }
     if (patch.claimant !== undefined) {
       const { firstName, lastName } = splitOwnerName(patch.claimant);
@@ -1836,6 +1864,84 @@ export class SurplusService {
   }
 
   /**
+   * The Letter sent checkbox on the panel header, for one claimant.
+   *
+   * Ticking it records a letter dated today exactly as "Letter mailed" does
+   * (the letter history, the queue's cache, the reply task, the note) and logs
+   * a Lettered touch on the Activity timeline. Unticking clears the date on
+   * the file and logs that on the timeline too, but keeps every letter in the
+   * history: the owner wants the record, not a quiet undo.
+   */
+  async setLetterSent(leadId: string, sent: boolean, organizationId?: string | null, userId?: string | null) {
+    const lead = await this.prisma.lead.findFirst({
+      where: { id: leadId, source: LeadSource.SURPLUS, ...(organizationId ? { organizationId } : {}) },
+      select: {
+        id: true,
+        sellerFirstName: true,
+        sellerLastName: true,
+        surplusDetail: { select: { id: true, letterMailedAt: true, letterMailedTo: true } },
+      },
+    });
+    const d = lead?.surplusDetail;
+    if (!lead || !d) throw new BadRequestException('Surplus lead not found');
+    const claimant = `${lead.sellerFirstName || ''} ${lead.sellerLastName || ''}`.trim() || 'the claimant';
+
+    if (sent) {
+      // A second click, or two people ticking at once, is not a second letter.
+      if (d.letterMailedAt) return { sent: true, letterMailedAt: d.letterMailedAt, letterMailedTo: d.letterMailedTo };
+      const { mailedAt } = await this.markLetterMailed([lead.id], { mailedAt: easternToday() }, userId, organizationId);
+      const fresh = await this.prisma.surplusDetail.findUnique({
+        where: { id: d.id },
+        select: { letterMailedAt: true, letterMailedTo: true },
+      });
+      const at = fresh?.letterMailedAt || mailedAt || new Date();
+      await this.prisma.activity.create({
+        data: {
+          leadId: lead.id,
+          userId: userId || null,
+          type: 'LETTERED',
+          description:
+            `Lettered: letter sent ${letterDayLabel(at)} to ${claimant}` +
+            (fresh?.letterMailedTo ? ` at ${fresh.letterMailedTo}` : ''),
+          metadata: { letterMailedAt: at, letterMailedTo: fresh?.letterMailedTo || null },
+        },
+      });
+      // A letter is a touch, the same as a call or text logged by hand.
+      await this.prisma.lead.update({
+        where: { id: lead.id },
+        data: { touchCount: { increment: 1 }, lastTouchedAt: new Date() },
+      });
+      return { sent: true, letterMailedAt: at, letterMailedTo: fresh?.letterMailedTo || null };
+    }
+
+    if (!d.letterMailedAt) return { sent: false, letterMailedAt: null, letterMailedTo: null };
+    const was = letterDayLabel(d.letterMailedAt);
+    await this.prisma.surplusDetail.update({
+      where: { id: d.id },
+      data: { letterMailedAt: null, letterMailedTo: null },
+    });
+    await this.prisma.activity.create({
+      data: {
+        leadId: lead.id,
+        userId: userId || null,
+        type: 'LETTER_UNCHECKED',
+        description: `Letter sent unchecked for ${claimant} (was ${was}). The letter history is kept.`,
+        metadata: { letterMailedAt: d.letterMailedAt, letterMailedTo: d.letterMailedTo || null },
+      },
+    });
+    if (userId) {
+      await this.prisma.note.create({
+        data: {
+          leadId: lead.id,
+          userId,
+          content: `Letter sent unchecked (was ${was}). The letter stays in the history.`,
+        },
+      });
+    }
+    return { sent: false, letterMailedAt: null, letterMailedTo: null };
+  }
+
+  /**
    * Put a file on hold with a reason, or release it. A held file drops into
    * the On hold queue and its drips wait (see CampaignExecutionService).
    * Both directions leave a note, so the history says who held it and why.
@@ -2242,7 +2348,10 @@ export class SurplusService {
 
   async list(filters: SurplusListFilters) {
     const page = Math.max(1, filters.page || 1);
-    const pageSize = Math.min(200, filters.pageSize || 60);
+    // The Letters view holds every case on one page, so nobody pages through
+    // the board to find them. It is a two-month slice of A and B Tier, well
+    // under this cap.
+    const pageSize = Math.min(filters.letters ? 1000 : 200, filters.pageSize || 60);
 
     const asList = (v?: string) =>
       String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -2253,7 +2362,7 @@ export class SurplusService {
     if (tiers.length) detailWhere.tier = { in: tiers };
 
     // The review rating is stored, not computed, so it narrows in SQL.
-    const ratings = asList(filters.rating).map((r) => r.toUpperCase());
+    const ratings = filters.letters ? LETTERS_RATINGS : asList(filters.rating).map((r) => r.toUpperCase());
     if (ratings.length) {
       const named = ratings.filter((r) => r !== 'NONE');
       detailWhere.AND = [
@@ -2312,7 +2421,15 @@ export class SurplusService {
     // these are one toggle away. The notice is the clock; the sale stands in
     // where no notice has been read, the same fallback the trace gate uses, and
     // a claim with neither date stays visible because unknown is not early.
-    if (filters.hideEarly) {
+    // The Letters view: day 50 to day 110 after the SALE, whatever the early
+    // toggle and the age menu say. A window a day wider each side in SQL;
+    // the exact days are checked on the row, by the same day math the board
+    // shows.
+    if (filters.letters) {
+      detailWhere.saleDate = { gte: back(LETTERS_TO_DAY + 1), lte: back(LETTERS_FROM_DAY - 1) };
+    }
+
+    if (filters.hideEarly && !filters.letters) {
       const opensAt = back(SURPLUS_EARLY_DAYS);
       detailWhere.AND = [
         ...(detailWhere.AND || []),
@@ -2332,7 +2449,7 @@ export class SurplusService {
     // clock and the sale stands in where no notice has been read, the same
     // fallback the early filter and the trace gate use. A claim with neither
     // date has no age and is in none of the bands.
-    if (filters.noticeAge) {
+    if (filters.noticeAge && !filters.letters) {
       const aged = (range: { gte?: Date; lte?: Date; lt?: Date; gt?: Date }) => {
         detailWhere.AND = [
           ...(detailWhere.AND || []),
@@ -2411,7 +2528,7 @@ export class SurplusService {
 
     // The queue is computed, so it filters here rather than in SQL. Cheap: the
     // list already materializes every matching row before paginating.
-    const queues = asList(filters.queue);
+    const queues = filters.letters ? [] : asList(filters.queue);
     if (queues.length) rows = rows.filter((r) => queues.includes(r.queue));
 
     if (filters.lienWindow === 'open') rows = rows.filter((r) => r.lienWindowOpen);
@@ -2423,6 +2540,14 @@ export class SurplusService {
     if (filters.contact) rows = rows.filter((r) => r.contactStatus === filters.contact);
     if (filters.missingChannel) rows = rows.filter((r) => r.channelsMissing.length > 0);
     if (filters.letterDue) rows = rows.filter((r) => r.letterDue);
+
+    if (filters.letters) {
+      rows = rows.filter((r) => inLettersWindow(r.daysSinceSale));
+      // Per claimant: a co-owner already written to drops out, the one still
+      // waiting for a letter stays.
+      if (filters.lettersNotSent) rows = rows.filter((r) => !r.letterMailedAt);
+      if (filters.lettersPastCallDay) rows = rows.filter((r) => (r.daysSinceSale ?? 0) >= LETTERS_CALL_DAY);
+    }
     if (filters.updateOverdue) rows = rows.filter((r) => r.claimantUpdate?.overdue);
 
     if (filters.sort === 'untapped') {
@@ -2443,7 +2568,11 @@ export class SurplusService {
     // cutoff. The work score used to lead here, and it let an entity with
     // eight touches and an overdue task sit above a claimant 27 days from
     // the cutoff.
-    if (!filters.sort || filters.sort === 'work') rows.sort(callOrder);
+    if (filters.letters) {
+      // Oldest sale first: the top of the list is the next to cross day 100
+      // and move into A/B calling. A column click still re-sorts the page.
+      rows.sort((a, b) => (b.daysSinceSale ?? -1) - (a.daysSinceSale ?? -1));
+    } else if (!filters.sort || filters.sort === 'work') rows.sort(callOrder);
     if (filters.sort === 'tier') {
       const order = [SurplusTier.A, SurplusTier.B, SurplusTier.C, SurplusTier.UNBANDED];
       rows.sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier));
@@ -2683,6 +2812,21 @@ export class SurplusService {
       claimantCount: live.length,
       newSevenDays: props.filter((p: any) => p.noticeAge !== null && p.noticeAge <= 7).length,
       tierA: props.filter((p: any) => p.tier === SurplusTier.A).length,
+      /**
+       * The Letters tab and its two chips, counted as the list counts them:
+       * A or B Tier, day 50 to 110 after the sale, retired cases out.
+       */
+      letters: (() => {
+        const inView = props.filter(
+          (p: any) =>
+            LETTERS_RATINGS.includes(p.reviewRating) && inLettersWindow(p.daysSinceSale) && p.workScore > 0,
+        );
+        return {
+          total: inView.length,
+          notSent: inView.filter((p: any) => (p.claimants || []).some((c: any) => !c.letterMailedAt)).length,
+          pastCallDay: inView.filter((p: any) => (p.daysSinceSale ?? 0) >= LETTERS_CALL_DAY).length,
+        };
+      })(),
       /**
        * Properties per review rating, for the A Tier and B Tier buttons, and
        * how many of each the board hides as too early. Same counting as the
@@ -3048,6 +3192,11 @@ export class SurplusService {
       callNotes: d.callNotes || '',
       letterMailedAt: d.letterMailedAt,
       letterMailedTo: d.letterMailedTo || null,
+      /** The Letters view's hand tick on the mailing address. */
+      mailingAddressVerified: !!d.mailingAddressVerifiedAt,
+      mailingAddressVerifiedAt: d.mailingAddressVerifiedAt || null,
+      /** Our own claim is on file: Claim Filed or a later stage. */
+      claimFiled: isClaimFiledStage(d.stage),
       ...this.letterState(d),
       // Two different things, deliberately both here.
       //

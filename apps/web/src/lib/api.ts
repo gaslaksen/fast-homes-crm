@@ -214,6 +214,8 @@ export const taxSalesAPI = {
 // verdict, because whether a contract may be sent is a server decision.
 export const surplusAPI = {
   list: (params?: any) => api.get('/surplus', { params }),
+  /** The Letter sent checkbox: ticking records a letter dated today; unticking clears the date and keeps the history. */
+  letterSent: (id: string, sent: boolean) => api.post(`/surplus/${id}/letter-sent`, { sent }),
   stats: () => api.get('/surplus/stats'),
   complianceRules: () => api.get('/surplus/compliance-rules'),
   get: (id: string) => api.get(`/surplus/${id}`),

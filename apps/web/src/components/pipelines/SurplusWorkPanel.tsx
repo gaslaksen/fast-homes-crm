@@ -19,6 +19,7 @@ import SurplusHeirs, { MoveNumber, PersonLine, contactSummary, courtRecordsSearc
 import { AddSocialProfile, FindProfilesButton, SocialProfileList } from './SurplusSocial';
 import { SOCIAL_LEAD_LABEL, rememberSocialTarget, saveToDealcoreBookmarklet, socialOpener, type SocialProfile } from '@/lib/surplus-social';
 import { fmtDate, fmtDay, money, phoneDisplay } from './format';
+import { letterDayLabel } from '@/lib/letter-day';
 
 /**
  * The work panel: everything needed to assess and contact one surplus claimant,
@@ -212,6 +213,10 @@ export interface SurplusPanelLead {
   touchesLogged?: number;
   /** One of us mailed a letter. Date and the address on the envelope. */
   letterMailedAt: string | null;
+  /** Somebody checked the mailing address by hand; the Letters view's Y/N. */
+  mailingAddressVerified?: boolean;
+  /** Our own claim is on file: Claim Filed or a later stage. */
+  claimFiled?: boolean;
   letterMailedTo: string | null;
   /** 'not_tapped' | 'tapped' | 'recap_scheduled', from the channels that heard from them. */
   contactStatus: string;
@@ -2735,6 +2740,18 @@ export default function SurplusWorkPanel({
                 )}
               </div>
             </div>
+            {/* The Letter sent box for the claimant on screen. Ticking it
+                stamps today and logs a Lettered touch; unticking asks first
+                and keeps the letter history. */}
+            <LetterSentBox
+              key={lead.id}
+              lead={lead}
+              onChanged={() => {
+                onChanged();
+                loadComms(true);
+              }}
+              say={say}
+            />
             {/* Step through the filtered list without closing the panel.
                 Disabled rather than wrapping at either end, so it is obvious
                 when you have reached the last one. */}
@@ -3657,6 +3674,116 @@ function ClaimantName({
 }
 
 /**
+ * The Letter sent checkbox on the panel header, for one claimant. Ticked
+ * whenever a letter to them is on the file, however it was recorded, so it
+ * agrees with the Letter sent queue and the Letters view. Ticking records a
+ * letter dated today and logs a Lettered touch on the Activity timeline.
+ * Unticking asks first, takes the date off the file, and keeps the letter in
+ * the history.
+ */
+function LetterSentBox({
+  lead,
+  onChanged,
+  say,
+}: {
+  lead: SurplusPanelLead;
+  onChanged: () => void;
+  say: (msg: string) => void;
+}) {
+  const [at, setAt] = useState<string | null>(lead.letterMailedAt || null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setAt(lead.letterMailedAt || null), [lead.letterMailedAt]);
+
+  const toggle = async () => {
+    if (busy) return;
+    const next = !at;
+    if (
+      !next &&
+      !window.confirm(
+        `Uncheck Letter sent for ${lead.claimant}?\n\n` +
+          `The date (${letterDayLabel(at)}) comes off the file and the Activity timeline records who unchecked it. ` +
+          'The letter itself stays in the history.',
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await surplusAPI.letterSent(lead.id, next);
+      const stamped: string | null = res.data?.letterMailedAt || null;
+      setAt(stamped);
+      say(next ? `Letter sent ${letterDayLabel(stamped)}, logged in Activity` : 'Letter sent unchecked. The history is kept.');
+      onChanged();
+    } catch (err: any) {
+      say(err?.response?.data?.message || 'Letter sent could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <label
+      title={at ? 'Uncheck to take the date off the file. You will be asked first.' : 'Tick when the letter goes out. Today is stamped and logged in Activity.'}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5,
+        fontSize: 12,
+        whiteSpace: 'nowrap',
+        cursor: busy ? 'wait' : 'pointer',
+        color: at ? 'var(--mint)' : 'var(--dim)',
+        fontWeight: at ? 600 : 400,
+      }}
+    >
+      <input type="checkbox" checked={!!at} disabled={busy} onChange={toggle} />
+      {at ? `Letter sent ${letterDayLabel(at)}` : 'Letter sent'}
+    </label>
+  );
+}
+
+/**
+ * The Letters view's "mailing address verified": a hand tick once somebody
+ * has checked the address on file. Changing the address clears it.
+ */
+function AddressVerifiedBox({
+  lead,
+  onChanged,
+  say,
+}: {
+  lead: SurplusPanelLead;
+  onChanged: () => void;
+  say: (msg: string) => void;
+}) {
+  const [on, setOn] = useState(!!lead.mailingAddressVerified);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setOn(!!lead.mailingAddressVerified), [lead.id, lead.mailingAddressVerified]);
+  const toggle = async () => {
+    if (busy) return;
+    const next = !on;
+    setBusy(true);
+    setOn(next);
+    try {
+      await surplusAPI.update(lead.id, { mailingAddressVerified: next });
+      onChanged();
+    } catch (err: any) {
+      setOn(!next);
+      say(err?.response?.data?.message || 'Address verified could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label
+      title="Tick once you have checked this is the right address to write to"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: on ? 'var(--mint)' : 'var(--dim)', whiteSpace: 'nowrap' }}
+    >
+      <input type="checkbox" checked={on} disabled={busy} onChange={toggle} />
+      Verified
+    </label>
+  );
+}
+
+/**
  * The claimant's mailing address, and where to correct it.
  *
  * Off the county it is where the clerk wrote to them. Once somebody confirms
@@ -3814,6 +3941,7 @@ function MailingAddress({
           <span className="meta">{manual ? 'Mailing, confirmed' : lead.ownerMailingStreet ? 'Mailing, from the clerk' : 'Mailing'}</span>
         </div>
         <div className="dc-wp-contact-actions">
+          {lead.ownerMailingStreet && <AddressVerifiedBox lead={lead} onChanged={onChanged} say={say} />}
           <button type="button" className="dc-wp-btn" onClick={() => setEditing(true)}>
             {lead.ownerMailingStreet ? 'Edit address' : 'Add address'}
           </button>

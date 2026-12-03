@@ -958,6 +958,11 @@ model SurplusDetail {
   /// Null means the default, fourteen. The board flags the file as due for
   /// its next letter once the last one is older than this.
   letterCadenceDays Int?
+  /// A person checked the claimant's mailing address and says it is good to
+  /// write to. A hand tick for the Letters view, never set by a trace or an
+  /// import. Null means not verified.
+  mailingAddressVerifiedAt       DateTime?
+  mailingAddressVerifiedByUserId String?
 
   // ── The filing ────────────────────────────────────────────────────────────
   // How the claim package went to the county and what the county said. A
