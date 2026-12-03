@@ -8,8 +8,7 @@ import { usStateCode } from './surplus-address.util';
  * letters, texts and scripts print them as they are, which reads as a form
  * letter. The stored address is never rewritten: the county pulls, the IDI
  * matching and the returned-mail check all compare the raw strings, and the
- * next pull would write the capitals back anyway. The envelope itself is
- * not this: Lob prints the window block in USPS form (capitals, ZIP+4).
+ * next pull would write the capitals back anyway.
  *
  * The rules:
  * - every word Title Case, hyphenated parts each, Mc and O' names inside;

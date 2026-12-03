@@ -1296,24 +1296,6 @@ export class SurplusController {
    * version and logs the postage on each claim.
    * Body: { items: [{ leadId, heirId?, kind, version?, recipientName?, address?, mailType?, trackingNumber?, letterNumber? }], postage?: { standard, priority, fedex }, mailedAt?, note? }
    */
-  /** Whether Send through Lob is on, test or live, and how much of the month is left. */
-  @Get('print-run/lob')
-  async printRunLob(@Headers('authorization') authHeader?: string) {
-    this.decodeToken(authHeader);
-    return this.printRun.lobState();
-  }
-
-  /**
-   * Send the picked letters through Lob. A test key makes proof PDFs and
-   * records nothing; a live key mails and records each letter as mailed.
-   * Body: { items: [{ leadId, heirId? }], county? }
-   */
-  @Post('print-run/lob')
-  async printRunSendLob(@Body() body: any, @Headers('authorization') authHeader?: string) {
-    const { organizationId, userId } = this.decodeToken(authHeader);
-    return this.printRun.sendViaLob(body || {}, organizationId || null, userId || null);
-  }
-
   @Post('print-run/mailed')
   async printRunMailed(@Body() body: any, @Headers('authorization') authHeader?: string) {
     const { organizationId, userId } = this.decodeToken(authHeader);
@@ -1440,18 +1422,6 @@ export class SurplusController {
     const out = await this.templates.letterFor(id, kind || 'letter_claimant', heirId || null, organizationId, userId);
     if (!out) throw new BadRequestException('Surplus lead not found');
     return out;
-  }
-
-  /**
-   * Send this one letter through Lob, to the claimant or a person on the
-   * case. A test key makes a proof PDF and records nothing; a live key mails
-   * it and records it as mailed.
-   * Body: { kind, heirId?, mailType? }
-   */
-  @Post(':id/letter/lob')
-  async letterViaLob(@Param('id') id: string, @Body() body: any, @Headers('authorization') authHeader?: string) {
-    const { organizationId, userId } = this.decodeToken(authHeader);
-    return this.printRun.sendOneViaLob(id, body || {}, organizationId || null, userId || null);
   }
 
   /**
