@@ -21,7 +21,16 @@ import { phoneDisplay } from './format';
  */
 
 export interface EditableContact {
-  numbers: { number: string; label: string; type: string | null; isPrimary: boolean; dnc: string | null; bad: boolean }[];
+  numbers: {
+    number: string;
+    label: string;
+    type: string | null;
+    isPrimary: boolean;
+    dnc: string | null;
+    bad: boolean;
+    /** Set on a surplus heir's or relative's number. Not this lead's own. */
+    heirId?: string | null;
+  }[];
   emails: { address: string; isPrimary: boolean; bad: boolean }[];
 }
 
@@ -43,10 +52,20 @@ export default function ContactEditor({
   const [newType, setNewType] = useState('Mobile');
   const [newEmail, setNewEmail] = useState('');
 
+  // The lead's contacts list also carries a surplus case's heir and relative
+  // numbers, for the dialer and the composer. They live on that person, not in
+  // the lead's four slots, and are edited on their own row, so they are left
+  // out here. Sending them back with an add or a remove failed on the
+  // four-number limit, or wrote a relative's number onto the claimant.
+  const ownOnly = (d: EditableContact): EditableContact => ({
+    ...d,
+    numbers: (d?.numbers || []).filter((n) => !n.heirId),
+  });
+
   const load = () => {
     leadsAPI
       .contacts(leadId)
-      .then((r) => setData(r.data))
+      .then((r) => setData(ownOnly(r.data)))
       .catch(() => setData({ numbers: [], emails: [] }));
   };
 
@@ -56,7 +75,7 @@ export default function ContactEditor({
     setBusy(true);
     try {
       const res = await fn();
-      setData(res.data);
+      setData(ownOnly(res.data));
       say(msg);
       onChanged();
     } catch (e: any) {
