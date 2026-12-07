@@ -108,6 +108,7 @@ import { LETTER_REPLY_TASK_PREFIX } from './surplus-progress.util';
 import { cleanIdiClaimant, idiBatchCode } from './surplus-idi.util';
 import { ShortCache } from './short-cache.util';
 import { SurplusRowCache, rowStamp } from './surplus-row-cache.util';
+import { CASE_CLOCK_FIELDS, clockChangeNote, clockPatch } from './surplus-clock.util';
 import { easternMorning } from './surplus-due.util';
 import {
   LETTERS_CALL_DAY,
@@ -716,9 +717,24 @@ export class SurplusService {
 
     for (const k of ['saleDate', 'noticeDate', 'certOfDisbursements']) {
       if (patch[k] !== undefined) {
-        detailPatch[k] = patch[k] ? isoToDate(String(patch[k]).slice(0, 10)) : null;
+        const raw = patch[k] ? String(patch[k]).slice(0, 10) : '';
+        const at = raw ? isoToDate(raw) : null;
+        if (raw && !at) throw new BadRequestException(`${k} is not a date.`);
+        detailPatch[k] = at;
       }
     }
+    // A typed notice date is confirmed and locked against the notice reader;
+    // a new sale date carries an estimated notice date with it. See clockPatch.
+    Object.assign(
+      detailPatch,
+      clockPatch(d, {
+        saleDate: detailPatch.saleDate,
+        noticeDate: detailPatch.noticeDate,
+        noticeConfirmed: patch.noticeConfirmed,
+        noticeConfirmedGiven: patch.noticeConfirmed !== undefined,
+      }),
+    );
+    const clockNote = clockChangeNote(d, detailPatch);
     // Stored at noon UTC like the letter history, so it shows the day it went out.
     if (patch.letterMailedAt !== undefined) {
       detailPatch.letterMailedAt = patch.letterMailedAt ? calendarDayToDate(String(patch.letterMailedAt)) : null;
@@ -963,6 +979,30 @@ export class SurplusService {
       await this.prisma.surplusAddress
         .updateMany({ where: { surplusDetailId: d.id, status: SURPLUS_ADDRESS_STATUS.miss }, data: { status: SURPLUS_ADDRESS_STATUS.untried } })
         .catch((e: any) => this.logger.warn(`Could not reset IDI misses on ${d.id}: ${e?.message || e}`));
+    }
+
+    // The clock belongs to the case, so every claimant on it takes the same
+    // dates, as they do when the notice reader writes them.
+    const clockShared: Record<string, unknown> = {};
+    for (const k of CASE_CLOCK_FIELDS) if (detailPatch[k] !== undefined) clockShared[k] = detailPatch[k];
+    if (Object.keys(clockShared).length && d.county && d.caseNumber) {
+      await this.prisma.surplusDetail.updateMany({
+        where: {
+          id: { not: d.id },
+          organizationId: d.organizationId,
+          county: d.county,
+          caseNumber: d.caseNumber,
+          lead: { source: LeadSource.SURPLUS },
+        },
+        data: clockShared,
+      });
+    }
+    if (clockNote) {
+      if (userId) {
+        await this.prisma.note.create({ data: { leadId: id, userId, content: clockNote } });
+      } else {
+        await this.prisma.activity.create({ data: { leadId: id, type: 'DATE_CHANGED', description: clockNote } });
+      }
     }
 
     if (replacedAddress) {
@@ -3037,6 +3077,7 @@ export class SurplusService {
       salePrice: d.salePrice,
       noticeDate: d.noticeDate,
       noticeConfirmed: d.noticeConfirmed,
+      noticeDateSource: d.noticeDateSource ?? null,
       noticeAge: noticeAge(facts),
       // Under two months to the team's day-340 cutoff.
       ...(() => {
@@ -3863,6 +3904,7 @@ export function groupByProperty(rows: any[]): any[] {
       /** Days since the notice. Was missing from the group, so the stats' "new, 7 days" and early counts fell back to the sale. */
       noticeAge: head.noticeAge,
       noticeConfirmed: head.noticeConfirmed,
+      noticeDateSource: head.noticeDateSource,
       daysRemaining: head.daysRemaining,
       windowElapsedPct: head.windowElapsedPct,
       lienWindowOpen: head.lienWindowOpen,

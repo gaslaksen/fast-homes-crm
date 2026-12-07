@@ -175,6 +175,10 @@ Surplus funds (Florida overages):
 - After any `full: true` county pull, check `createdLeadIds` for duplicates.
   Owner name wording drifts between pulls (ET AL, ESTATE OF, DECD) and dedupe
   matches the exact name.
+- A notice date a person typed is confirmed and locked (`noticeDateSource`
+  'manual'). The notice reader never overwrites it; check `readerMayWriteNotice`
+  in `surplus-clock.util.ts` before any new write of `noticeDate`. Sale and
+  notice dates belong to the case, so an edit goes to every claimant on it.
 - County discovery scripts must call the adapter's real parser, never a quick
   regex written for the sweep.
 

@@ -144,6 +144,10 @@ export interface SurplusPanelLead {
   daysSinceSale: number | null;
   noticeDate: string | null;
   noticeConfirmed: boolean;
+  /** 'manual' when a person typed the notice date; the notice reader leaves it alone. */
+  noticeDateSource?: string | null;
+  /** About the claimant: who answers, when to call. Machine lines from the trace land here too. */
+  callNotes?: string;
   daysRemaining: number | null;
   /** bad: marked wrong or disconnected. Shown, never counted as callable. */
   phones: { number: string; type: string | null; dnc: string | null; bad?: boolean }[];
@@ -3098,6 +3102,7 @@ function PeopleWork({
               </button>
             </div>
             <ContactLine lead={lead} />
+            <ClaimantAbout lead={lead} onChanged={onChanged} say={say} />
             <ContactsBlock lead={lead} onCall={onCall} onText={onText} onEmail={onEmail} onChanged={onChanged} say={say} />
             {/* The claimant's own drips. Everyone else's are on their own card. */}
             <PersonDrips heirId={null} name={lead.claimant} emails={lead.emails} blocked={lead.doNotCall ? 'marked do not call' : null} />
@@ -3300,23 +3305,7 @@ function DetailsTab({
       </div>
       <div>
         <SubHead title="The clock" />
-        <Row
-          k="Sale"
-          v={
-            property.saleDate
-              ? `${fmtDay(property.saleDate)}${property.daysSinceSale != null ? ` (${property.daysSinceSale} days ago)` : ''}`
-              : 'unknown'
-          }
-        />
-        <Row
-          k="Notice mailed"
-          v={property.noticeDate ? fmtDay(property.noticeDate) : 'unknown'}
-          note={
-            property.noticeConfirmed
-              ? undefined
-              : 'Estimated from the sale date. Duval publishes no filing dates and its notice is a scan, so this is a floor, not a confirmed date.'
-          }
-        />
+        <CaseClock lead={lead} property={property} onChanged={onChanged} say={say} />
         {lead.daysToCutoff != null && (
           <Row
             k="Team cutoff"
@@ -4012,6 +4001,240 @@ function MailingAddress({
 }
 
 /** A heading inside a fold. Smaller than the fold's own title on purpose. */
+/**
+ * The sale and notice dates, editable. The whole claim window counts from
+ * them, so a date the county got wrong has to be fixable. A typed notice date
+ * counts as confirmed and the notice reader never overwrites it; the API gives
+ * both dates to every claimant on the case and leaves a note saying what they
+ * were before.
+ */
+function CaseClock({
+  lead,
+  property,
+  onChanged,
+  say,
+}: {
+  lead: SurplusPanelLead;
+  property: any;
+  onChanged: () => void;
+  say: (msg: string) => void;
+}) {
+  const day = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : '');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sale, setSale] = useState(day(property.saleDate));
+  const [notice, setNotice] = useState(day(property.noticeDate));
+
+  const reset = () => {
+    setSale(day(property.saleDate));
+    setNotice(day(property.noticeDate));
+  };
+  useEffect(() => {
+    setEditing(false);
+    reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lead.id, property.saleDate, property.noticeDate]);
+
+  const typed = property.noticeDateSource === 'manual' && property.noticeConfirmed;
+  const others = Math.max(0, (property.claimants?.length || 1) - 1);
+
+  const save = async () => {
+    const patch: Record<string, string | null> = {};
+    if (sale !== day(property.saleDate)) patch.saleDate = sale || null;
+    if (notice !== day(property.noticeDate)) patch.noticeDate = notice || null;
+    if (!Object.keys(patch).length) {
+      setEditing(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      await surplusAPI.update(lead.id, patch);
+      say(`Dates saved${others ? ` for all ${others + 1} claimants on the case` : ''}. The old ones are in Notes.`);
+      setEditing(false);
+      onChanged();
+    } catch (err: any) {
+      say(err?.response?.data?.message || 'That could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field: React.CSSProperties = {
+    width: '100%',
+    boxSizing: 'border-box',
+    fontSize: 12.5,
+    padding: '6px 8px',
+    border: '1px solid var(--border)',
+    borderRadius: 6,
+    background: 'var(--surface2)',
+    color: 'inherit',
+  };
+  const lbl: React.CSSProperties = { fontSize: 11, color: 'var(--dim)', display: 'grid', gap: 2 };
+
+  if (editing) {
+    return (
+      <div style={{ display: 'grid', gap: 6, padding: 8, marginBottom: 6, border: '1px solid var(--border)', borderRadius: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          <label style={lbl}>
+            Sale date
+            <input type="date" style={field} value={sale} onChange={(e) => setSale(e.target.value)} />
+          </label>
+          <label style={lbl}>
+            Notice mailed
+            <input type="date" style={field} value={notice} onChange={(e) => setNotice(e.target.value)} />
+          </label>
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--faint)' }}>
+          A notice date typed here counts as confirmed with the clerk, and the notice reader will not change it.
+          {property.noticeConfirmed ? '' : ' Change only the sale date and the estimated notice date moves with it.'}
+          {others ? ` Both dates apply to all ${others + 1} claimants on this case.` : ''}
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="dc-wp-btn"
+            disabled={busy}
+            onClick={() => {
+              reset();
+              setEditing(false);
+            }}
+          >
+            Cancel
+          </button>
+          <button type="button" className="dc-wp-btn on" disabled={busy} onClick={save}>
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Row
+        k="Sale"
+        v={
+          property.saleDate
+            ? `${fmtDay(property.saleDate)}${property.daysSinceSale != null ? ` (${property.daysSinceSale} days ago)` : ''}`
+            : 'unknown'
+        }
+      />
+      <Row
+        k="Notice mailed"
+        v={property.noticeDate ? fmtDay(property.noticeDate) : 'unknown'}
+        note={
+          typed
+            ? 'Entered by hand. The notice reader will not change it.'
+            : property.noticeConfirmed
+              ? undefined
+              : 'Estimated from the sale date. Duval publishes no filing dates and its notice is a scan, so this is a floor, not a confirmed date.'
+        }
+      />
+      <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '2px 0 4px' }}>
+        <button type="button" className="dc-wp-btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEditing(true)}>
+          Edit dates
+        </button>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The claimant's About note: who answers, when to call, what they said. The
+ * same note an heir or relative has on their own card. The trace and the
+ * social search add lines to it too, so it can already hold something.
+ */
+function ClaimantAbout({
+  lead,
+  onChanged,
+  say,
+}: {
+  lead: SurplusPanelLead;
+  onChanged: () => void;
+  say: (msg: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState(lead.callNotes || '');
+  useEffect(() => {
+    setEditing(false);
+    setText(lead.callNotes || '');
+  }, [lead.id, lead.callNotes]);
+
+  const save = async () => {
+    const next = text.trim();
+    if (next === (lead.callNotes || '').trim()) {
+      setEditing(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      await surplusAPI.update(lead.id, { callNotes: next || null });
+      say(next ? 'Note saved' : 'Note cleared');
+      setEditing(false);
+      onChanged();
+    } catch (err: any) {
+      say(err?.response?.data?.message || 'That could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div style={{ display: 'grid', gap: 6, margin: '4px 0 6px' }}>
+        <textarea
+          rows={3}
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Who answers, when to call, what they said."
+          style={{
+            width: '100%',
+            boxSizing: 'border-box',
+            fontSize: 12.5,
+            padding: '6px 8px',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+            background: 'var(--surface2)',
+            color: 'inherit',
+            resize: 'vertical',
+          }}
+        />
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="dc-wp-btn"
+            disabled={busy}
+            onClick={() => {
+              setText(lead.callNotes || '');
+              setEditing(false);
+            }}
+          >
+            Cancel
+          </button>
+          <button type="button" className="dc-wp-btn on" disabled={busy} onClick={save}>
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', margin: '2px 0 4px' }}>
+      {lead.callNotes ? (
+        <div style={{ flex: 1, fontSize: 11.5, color: 'var(--dim)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lead.callNotes}</div>
+      ) : (
+        <div style={{ flex: 1 }} />
+      )}
+      <button type="button" className="dc-wp-btn quiet" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEditing(true)}>
+        {lead.callNotes ? 'Edit note' : '+ About'}
+      </button>
+    </div>
+  );
+}
+
 function SubHead({ title, note }: { title: string; note?: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
