@@ -838,6 +838,7 @@ function HeirRow({
           person who had just been asked to stop calling. */}
       <PersonDrips
         heirId={h.id}
+        role={h.role}
         name={h.name}
         emails={h.emails}
         blocked={h.deceased ? 'marked deceased' : h.doNotCall ? 'marked do not call' : null}

@@ -6,6 +6,7 @@ import { campaignAPI, settingsAPI } from '@/lib/api';
 import { formatPhoneDisplay } from '@/lib/format';
 import { useCompanies } from '@/lib/companies';
 import { describePreview, previewNeedsConfirm, CampaignEditPreview } from '@/lib/campaign-preview';
+import { relativeDraftWarning } from '@/lib/surplus-disclosure';
 
 interface Step {
   id?: string;
@@ -17,6 +18,13 @@ interface Step {
   sendWindowEnd: string;
   subject: string;
   body: string;
+  /**
+   * Wording for relatives (relative, neighbor, friend, associate on a surplus
+   * case). Empty means relatives skip this step: the API never falls back to
+   * the main wording for them.
+   */
+  relativeSubject: string;
+  relativeBody: string;
   isActive: boolean;
 }
 
@@ -61,6 +69,7 @@ const MERGE_FIELDS = [
 const SAMPLE_DATA: Record<string, string> = {
   '{{firstName}}': 'John',
   '{{lastName}}': 'Smith',
+  '{{claimantName}}': 'Mary Jones',
   '{{propertyAddress}}': '123 Oak St',
   '{{city}}': 'Charlotte',
   '{{state}}': 'NC',
@@ -88,8 +97,143 @@ function makeBlankStep(order: number): Step {
     sendWindowEnd: '18:00',
     subject: '',
     body: '',
+    relativeSubject: '',
+    relativeBody: '',
     isActive: true,
   };
+}
+
+// ─── Relative version ─────────────────────────────────────────────────────────
+
+/**
+ * The second wording a step sends to relatives. Kept apart from the main box
+ * so nobody edits the claimant's message thinking it is the relative's.
+ */
+function RelativeVersion({ step, onChange }: { step: Step; onChange: (s: Step) => void }) {
+  const has = step.relativeBody.trim() !== '';
+  const [open, setOpen] = useState(has);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const isSms = step.channel === 'TEXT';
+  const charCount = step.relativeBody.length;
+  const charWarning = isSms && charCount > 154;
+  const warning = relativeDraftWarning(`${isSms ? '' : step.relativeSubject + '\n'}${step.relativeBody}`, 'a relative');
+
+  function insert(field: string) {
+    const el = ref.current;
+    if (!el) {
+      onChange({ ...step, relativeBody: step.relativeBody + field });
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    onChange({ ...step, relativeBody: step.relativeBody.slice(0, start) + field + step.relativeBody.slice(end) });
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + field.length, start + field.length);
+    }, 0);
+  }
+
+  function copyMain() {
+    if (has && !window.confirm('Replace the relative version with the main wording?')) return;
+    onChange({ ...step, relativeBody: step.body, relativeSubject: step.subject });
+    setOpen(true);
+  }
+
+  if (!open) {
+    return (
+      <div className="border-t border-blue-200 dark:border-blue-800 pt-3 flex items-center justify-between gap-3 flex-wrap">
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          No relative version. Relatives, neighbors, friends and associates on a surplus case skip this step.
+        </span>
+        <button
+          onClick={() => setOpen(true)}
+          className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:text-blue-900"
+        >
+          + Relative version
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-blue-200 dark:border-blue-800 pt-3 space-y-3">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <div className="text-sm font-medium text-gray-700 dark:text-gray-300">Relative version</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 max-w-md">
+            Sent instead of the message above to relatives, neighbors, friends and associates on a surplus case. Leave it
+            empty and they skip this step. No amounts or where the money is: those are held for relatives anyway.
+          </div>
+        </div>
+        <button
+          onClick={copyMain}
+          disabled={!step.body.trim()}
+          className="text-xs px-2 py-1 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
+        >
+          Copy from main wording
+        </button>
+      </div>
+
+      {!isSms && (
+        <input
+          type="text"
+          value={step.relativeSubject}
+          onChange={(e) => onChange({ ...step, relativeSubject: e.target.value })}
+          placeholder={step.subject ? `Subject (blank uses "${step.subject}")` : 'Subject for relatives...'}
+          className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:text-gray-100"
+        />
+      )}
+
+      <div className="flex flex-wrap gap-1.5">
+        {[
+          { label: '{{firstName}}', desc: "The relative's first name" },
+          { label: '{{claimantName}}', desc: "The claimant's full name" },
+        ].map((f) => (
+          <button
+            key={f.label}
+            onClick={() => insert(f.label)}
+            title={f.desc}
+            className="text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-blue-700 dark:text-blue-400 px-2 py-1 rounded-md hover:bg-blue-50 dark:hover:bg-blue-950 transition-colors"
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      <div>
+        <div className="flex justify-end mb-1">
+          <span className={`text-xs ${charWarning ? 'text-red-600 font-medium' : 'text-gray-400 dark:text-gray-500'}`}>
+            {charCount} chars {isSms && '/ 160'}
+          </span>
+        </div>
+        <textarea
+          ref={ref}
+          aria-label="Relative version"
+          value={step.relativeBody}
+          onChange={(e) => onChange({ ...step, relativeBody: e.target.value })}
+          rows={isSms ? 3 : 6}
+          placeholder="Hi {{firstName}}, we are trying to reach {{claimantName}} about a matter that may benefit them..."
+          className={`w-full border rounded-lg px-3 py-2 text-sm resize-y dark:bg-gray-800 dark:text-gray-100 ${
+            charWarning ? 'border-red-400' : 'border-gray-200 dark:border-gray-700'
+          }`}
+        />
+      </div>
+
+      {warning && <div className="text-xs text-amber-700 dark:text-amber-400">{warning}</div>}
+
+      {has && (
+        <div className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 rounded-lg p-3">
+          <div className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Preview for a relative (sample data):</div>
+          {!isSms && (step.relativeSubject || step.subject) && (
+            <div className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Subject: {renderPreview(step.relativeSubject || step.subject)}
+            </div>
+          )}
+          <div className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{renderPreview(step.relativeBody)}</div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── Step Editor ──────────────────────────────────────────────────────────────
@@ -296,6 +440,8 @@ function StepEditor({
         </div>
       )}
 
+      <RelativeVersion step={step} onChange={onChange} />
+
       {/* AI Suggest */}
       <div>
         <button
@@ -425,6 +571,8 @@ function AiSequenceModal({
       sendWindowEnd: '18:00',
       subject: s.subject || '',
       body: s.body || '',
+      relativeSubject: '',
+      relativeBody: '',
       isActive: true,
     }));
     onAccept(steps);
@@ -655,6 +803,8 @@ export default function CampaignBuilder({ initial, onSave }: CampaignBuilderProp
         steps: campaign.steps.map((s) => ({
           ...s,
           subject: s.channel === 'EMAIL' ? s.subject : undefined,
+          relativeSubject: s.channel === 'EMAIL' && s.relativeBody.trim() ? s.relativeSubject : null,
+          relativeBody: s.relativeBody.trim() ? s.relativeBody : null,
         })),
       };
 
@@ -882,6 +1032,14 @@ export default function CampaignBuilder({ initial, onSave }: CampaignBuilderProp
                       {step.channel === 'EMAIL' && step.subject && (
                         <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]">
                           &quot;{step.subject}&quot;
+                        </span>
+                      )}
+                      {step.relativeBody.trim() && (
+                        <span
+                          title="Relatives get their own wording on this step"
+                          className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300"
+                        >
+                          Relative version
                         </span>
                       )}
                     </div>

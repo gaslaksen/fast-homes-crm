@@ -2038,6 +2038,12 @@ model CampaignStep {
   sendWindowEnd   String?
   subject         String?
   body            String
+  // Wording for relatives (any heir row whose role is not 'heir': relative,
+  // neighbor, friend, associate). A relative-audience enrollment sends this
+  // in place of body/subject. Blank relativeBody means the step is SKIPPED
+  // for relatives, so claimant wording never reaches them by accident.
+  relativeSubject String?
+  relativeBody    String?
   isActive        Boolean         @default(true)
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt

@@ -15,7 +15,7 @@ import { PhoneNumbersService } from '../phone-numbers/phone-numbers.service';
 import { LeadPhonesService } from '../phone-numbers/lead-phones.service';
 import { SurplusProgressService } from '../surplus/surplus-progress.service';
 import { isSignedStage } from '../surplus/surplus-progress.util';
-import { DisclosureContext, DisclosureHoldException, disclosureHolds } from '../surplus/surplus-disclosure.util';
+import { DisclosureContext, DisclosureHoldException, disclosureHolds, isRelativeRole } from '../surplus/surplus-disclosure.util';
 import { formatPhoneNumber } from '@fast-homes/shared';
 import { OptOutService } from '../opt-out/opt-out.service';
 import { SendHoursService } from '../send-hours/send-hours.service';
@@ -887,7 +887,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
           // The county's own contact hears the county, the case and the
           // amount: that is what writing to the clerk is for.
           if (person.role === 'clerk') return;
-          if (person.role !== 'heir') ctx = { ...ctx, audience: 'relative' };
+          if (isRelativeRole(person.role)) ctx = { ...ctx, audience: 'relative' };
         }
       }
     } catch (err: any) {

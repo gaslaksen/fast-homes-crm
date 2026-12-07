@@ -59,6 +59,8 @@ export default function EditCampaignPage() {
                 sendWindowEnd: s.sendWindowEnd || '18:00',
                 subject: s.subject || '',
                 body: s.body || '',
+                relativeSubject: s.relativeSubject || '',
+                relativeBody: s.relativeBody || '',
                 isActive: s.isActive,
               })),
             }}

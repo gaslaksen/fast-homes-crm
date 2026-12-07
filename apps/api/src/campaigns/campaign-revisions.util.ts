@@ -20,6 +20,8 @@ export interface StepSnapshot {
   sendWindowEnd: string | null;
   subject: string | null;
   body: string;
+  relativeSubject: string | null;
+  relativeBody: string | null;
   isActive: boolean;
 }
 
@@ -35,8 +37,20 @@ export function snapshotStep(s: any): StepSnapshot {
     sendWindowEnd: s.sendWindowEnd || null,
     subject: s.subject || null,
     body: s.body ?? '',
+    ...relativeWording(s),
     isActive: s.isActive ?? true,
   };
+}
+
+/**
+ * A step's relative wording as stored: whitespace-only counts as none, so a
+ * box someone cleared with the space bar still means "relatives skip this".
+ * The subject is only kept alongside a body; a subject alone sends nothing.
+ */
+export function relativeWording(s: any): { relativeSubject: string | null; relativeBody: string | null } {
+  const body = typeof s.relativeBody === 'string' && s.relativeBody.trim() ? s.relativeBody : null;
+  const subject = body && typeof s.relativeSubject === 'string' && s.relativeSubject.trim() ? s.relativeSubject : null;
+  return { relativeSubject: subject, relativeBody: body };
 }
 
 function key(s: StepSnapshot): string {
