@@ -22,6 +22,7 @@ import {
 import { brandForLeadSource, businessNameForLead } from '../common/company.constants';
 import { splitOwnerName } from '../foreclosures/foreclosure-scoring.util';
 import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
+import { stepWordingFor } from './campaign-wording.util';
 import { SendRefusedError } from '../messages/send-guard';
 import {
   HEIR_CONTACT_SELECT,
@@ -43,7 +44,8 @@ const MAX_STEP_ATTEMPTS = 5;
 export const ENROLLMENT_INCLUDE = {
   campaign: { include: { steps: { orderBy: { stepOrder: 'asc' as const } } } },
   lead: true,
-  heir: { select: { id: true, name: true } },
+  // role picks the wording: a relative gets the step's relative version.
+  heir: { select: { id: true, name: true, role: true } },
 };
 
 // How long a failed send waits before the next try. It must give the row a
@@ -310,21 +312,32 @@ export class CampaignExecutionService implements OnModuleInit {
       : null;
 
     const recipient: TemplateRecipient | null = enrollment.heir ?? null;
-    const renderedBody = this.renderTemplate(currentStep.body, lead, org, recipient);
-    const renderedSubject = currentStep.subject
-      ? this.renderTemplate(currentStep.subject, lead, org, recipient)
-      : undefined;
+    // A relative gets the step's relative version. A step without one is
+    // skipped for them: claimant wording ("your funds", "you may be owed")
+    // reads wrong to a cousin and is what the hold exists to stop.
+    const wording = stepWordingFor(currentStep, enrollment.heir?.role ?? null);
+    let renderedBody: string;
+    let outcome: StepOutcome;
+    if (wording.skip) {
+      renderedBody = wording.skip;
+      outcome = { kind: 'SKIPPED', reason: 'no relative version of this step' };
+    } else {
+      renderedBody = this.renderTemplate(wording.body, lead, org, recipient);
+      const renderedSubject = wording.subject
+        ? this.renderTemplate(wording.subject, lead, org, recipient)
+        : undefined;
 
-    // Run the channel-specific send. This returns a StepOutcome and does NOT
-    // touch the enrollment or log rows — that's the caller's responsibility
-    // so outcomes and side effects stay in one place.
-    const outcome = await this.dispatch(
-      enrollment,
-      lead,
-      currentStep,
-      renderedBody,
-      renderedSubject,
-    );
+      // Run the channel-specific send. This returns a StepOutcome and does NOT
+      // touch the enrollment or log rows; that's the caller's responsibility
+      // so outcomes and side effects stay in one place.
+      outcome = await this.dispatch(
+        enrollment,
+        lead,
+        currentStep,
+        renderedBody,
+        renderedSubject,
+      );
+    }
 
     if (outcome.kind === 'RETRY') {
       // Transient failure: count prior FAILED attempts for this step; pause

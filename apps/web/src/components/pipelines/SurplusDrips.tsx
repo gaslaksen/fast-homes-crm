@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { campaignsAPI } from '@/lib/api';
+import { isRelativeRole, relativeSkips } from '@/lib/surplus-disclosure';
 import { useCompanies } from '@/lib/companies';
 import { fmtDate } from './format';
 
@@ -24,7 +25,7 @@ export interface DripCampaign {
   isActive?: boolean;
   /** The company it sends as; null until one is assigned. */
   brandId?: string | null;
-  steps?: { channel: string }[];
+  steps?: { channel: string; isActive?: boolean; relativeBody?: string | null }[];
 }
 
 export interface DripEnrollment {
@@ -38,7 +39,7 @@ export interface DripEnrollment {
   toEmail: string | null;
   /** Why it is waiting or paused, in the sender's words. */
   waitReason?: string | null;
-  campaign: { id: string; name: string; steps?: { channel: string }[] };
+  campaign: { id: string; name: string; steps?: { channel: string; isActive?: boolean; relativeBody?: string | null }[] };
   messageLogs?: { status: string; sentAt: string }[];
 }
 
@@ -126,6 +127,7 @@ function statusLine(e: DripEnrollment): { text: string; tone: string } {
  */
 export function PersonDrips({
   heirId,
+  role,
   name,
   emails,
   blocked,
@@ -133,6 +135,11 @@ export function PersonDrips({
 }: {
   /** Null for the claimant. */
   heirId: string | null;
+  /**
+   * The person's case role. A relative only gets steps that have a relative
+   * version, so the picker says how many steps each campaign would skip.
+   */
+  role?: string | null;
   name: string;
   /** This person's own emails, for a campaign with an email step. */
   emails: string[];
@@ -158,6 +165,16 @@ export function PersonDrips({
   // again: enrolling them a second time would be a no-op on the server.
   const taken = new Set(mine.map((e) => e.campaignId));
   const offered = campaigns.filter((c) => !taken.has(c.id));
+  const relative = heirId != null && isRelativeRole(role);
+  // What the picker adds after a campaign's name for a relative, and whether
+  // the campaign would send them nothing at all.
+  const relativeNote = (steps: DripCampaign['steps']) => {
+    if (!relative) return { note: '', none: false };
+    const { skipped, total } = relativeSkips(steps);
+    if (total === 0 || skipped === 0) return { note: '', none: false };
+    if (skipped === total) return { note: ' (no relative wording)', none: true };
+    return { note: ` (${skipped} of ${total} steps skip for relatives)`, none: false };
+  };
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
     if (busy) return;
@@ -218,9 +235,11 @@ export function PersonDrips({
                     try {
                       const res = await campaignsAPI.sendNow(e.id);
                       say(
-                        res.data?.sent
-                          ? `Sent the next ${e.campaign.name} step to ${name}`
-                          : res.data?.waitReason || `${e.campaign.name} for ${name} is queued`,
+                        res.data?.skipped
+                          ? `${e.campaign.name} for ${name}: ${res.data.skipped} Moved on to the next step.`
+                          : res.data?.sent
+                            ? `Sent the next ${e.campaign.name} step to ${name}`
+                            : res.data?.waitReason || `${e.campaign.name} for ${name} is queued`,
                       );
                       reload();
                     } catch (err: any) {
@@ -321,11 +340,20 @@ export function PersonDrips({
               style={actions ? undefined : { fontSize: 12, padding: '3px 8px' }}
             >
               <option value="">{mine.length ? 'Add to another drip...' : 'Add to drip campaign...'}</option>
-              {offered.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
+              {offered.map((c) => {
+                const { note, none } = relativeNote(c.steps);
+                return (
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    disabled={none}
+                    title={none ? `No step of ${c.name} has a relative version, so ${name} would get nothing` : undefined}
+                  >
+                    {c.name}
+                    {note}
+                  </option>
+                );
+              })}
             </select>
           )}
           {actions}

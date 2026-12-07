@@ -172,6 +172,17 @@ describe('Send now and Retry', () => {
     expect(res.sent).toBe(true);
   });
 
+  it('says when the step moved on without sending, e.g. no relative version', async () => {
+    const { service, prisma } = svcFor(enrollment());
+    prisma.campaignMessageLog = {
+      ...(prisma.campaignMessageLog || {}),
+      findFirst: jest.fn(async () => ({ status: 'SKIPPED', messageBody: 'Skipped: this step has no relative version.' })),
+    };
+    const res = await service.sendNow('enr1');
+    expect(res.sent).toBe(false);
+    expect(res.skipped).toBe('Skipped: this step has no relative version.');
+  });
+
   it('reports back when the row could not go yet', async () => {
     const { service, row, runNow } = svcFor(enrollment());
     runNow.mockImplementation(async () => {

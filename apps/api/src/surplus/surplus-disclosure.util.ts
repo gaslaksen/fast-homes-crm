@@ -16,6 +16,18 @@ import { BadRequestException } from '@nestjs/common';
 
 export type DisclosureAudience = 'claimant' | 'relative';
 
+/**
+ * Who on a case is written to as a relative: anyone on a case-person row
+ * except an heir (who can sign, so hears what the claimant hears) and the
+ * county clerk (who is written to about the case itself). Null is the
+ * claimant. One rule for the disclosure hold and the drip's relative wording.
+ */
+export function isRelativeRole(role: string | null | undefined): boolean {
+  if (role == null) return false;
+  const r = role.toLowerCase();
+  return r !== 'heir' && r !== 'clerk';
+}
+
 export interface DisclosureContext {
   audience: DisclosureAudience;
   /** The fee agreement is signed (Agreement Signed or later). */

@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { toE164 } from '../phone-numbers/phone-numbers.service';
 import { planStepMerge } from './campaign-step-merge.util';
-import { CAMPAIGN_REVISIONS_KEPT, snapshotStep, stepsDiffer } from './campaign-revisions.util';
+import { CAMPAIGN_REVISIONS_KEPT, relativeWording, snapshotStep, stepsDiffer } from './campaign-revisions.util';
 
 /** Who made an edit, for the version history. */
 export interface CampaignActor {
@@ -43,6 +43,13 @@ export interface CreateStepDto {
   sendWindowEnd?: string;
   subject?: string;
   body: string;
+  /**
+   * Wording for relatives. Blank means relatives skip this step. Omitted is
+   * treated as blank: the builder always posts both, so a missing value is
+   * an old revision being restored, and the old revision had none.
+   */
+  relativeSubject?: string | null;
+  relativeBody?: string | null;
   isActive?: boolean;
 }
 
@@ -146,6 +153,7 @@ export class CampaignsService {
               sendWindowEnd: s.sendWindowEnd,
               subject: s.subject,
               body: s.body,
+              ...relativeWording(s),
               isActive: s.isActive ?? true,
             })),
           },
@@ -227,6 +235,7 @@ export class CampaignsService {
           sendWindowEnd: s.sendWindowEnd,
           subject: s.subject,
           body: s.body,
+          ...relativeWording(s),
           isActive: s.isActive ?? true,
         });
 

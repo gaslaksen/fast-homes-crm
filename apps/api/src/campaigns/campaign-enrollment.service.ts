@@ -574,8 +574,26 @@ export class CampaignEnrollmentService {
         waitReason: true,
       },
     });
-    const sent = !!after && after.currentStepOrder > current.currentStepOrder;
-    return { ...after, sent };
+    const advanced = !!after && after.currentStepOrder > current.currentStepOrder;
+    // A step can move on without sending: no relative version for a
+    // relative, no number to text, a disclosure hold. Say so, or the card
+    // reports a text that never went out.
+    let skipped: string | null = null;
+    if (advanced) {
+      try {
+        const log = await this.prisma.campaignMessageLog.findFirst({
+          where: { enrollmentId, sentAt: { gte: now } },
+          orderBy: { sentAt: 'desc' },
+          select: { status: true, messageBody: true },
+        });
+        if (log?.status === 'SKIPPED') {
+          skipped = log.messageBody.startsWith('Skipped:') ? log.messageBody : 'Skipped: this step could not go to them.';
+        }
+      } catch {
+        // The answer only words the toast; the step itself is already done.
+      }
+    }
+    return { ...after, sent: advanced && !skipped, skipped };
   }
 
   /**

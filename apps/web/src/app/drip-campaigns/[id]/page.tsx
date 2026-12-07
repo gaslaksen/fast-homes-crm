@@ -262,7 +262,7 @@ export default function CampaignDetailPage() {
                 currentStepOrder: r.currentStepOrder ?? e.currentStepOrder,
                 nextSendAt: r.nextSendAt ?? null,
                 lastContactAt: r.lastContactAt ?? e.lastContactAt,
-                waitReason: r.sent ? null : r.waitReason ?? null,
+                waitReason: r.sent || r.skipped ? null : r.waitReason ?? null,
               }
             : e,
         ),

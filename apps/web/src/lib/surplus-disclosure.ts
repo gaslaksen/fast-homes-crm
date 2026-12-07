@@ -44,3 +44,27 @@ export function relativeDraftWarning(text: string, recipientName: string): strin
   if (!problems.length) return null;
   return `This goes to ${recipientName}, not the claimant, and it ${problems.join(' and ')}. It will be held when sent. Say the claimant may have unclaimed funds and ask for a way to reach them.`;
 }
+
+/**
+ * Who on a case is written to as a relative: any case-person row except an
+ * heir and the county clerk. Null is the claimant. Keep in step with
+ * isRelativeRole in apps/api/src/surplus/surplus-disclosure.util.ts.
+ */
+export function isRelativeRole(role: string | null | undefined): boolean {
+  if (role == null) return false;
+  const r = role.toLowerCase();
+  return r !== 'heir' && r !== 'clerk';
+}
+
+/**
+ * How many of a campaign's switched-on steps a relative would skip because
+ * they have no relative version, out of how many. Mirrors stepWordingFor in
+ * apps/api/src/campaigns/campaign-wording.util.ts.
+ */
+export function relativeSkips(steps: { isActive?: boolean; relativeBody?: string | null }[] | undefined): {
+  skipped: number;
+  total: number;
+} {
+  const live = (steps || []).filter((s) => s.isActive !== false);
+  return { skipped: live.filter((s) => !(s.relativeBody || '').trim()).length, total: live.length };
+}
