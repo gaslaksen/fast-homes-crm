@@ -49,6 +49,7 @@ function sameCasePrefix(uid: string): string {
   return uid.split('|').slice(0, 2).join('|') + '|';
 }
 import { SURPLUS_FLOOR } from './surplus-compliance';
+import { readerMayWriteNotice } from './surplus-clock.util';
 
 export type SurplusPollTrigger = 'cron' | 'manual';
 
@@ -603,6 +604,8 @@ export class SurplusIngestService {
         ownerMailingStreet: true,
         noticeDate: true,
         saleDate: true,
+        noticeConfirmed: true,
+        noticeDateSource: true,
       },
     });
 
@@ -677,7 +680,9 @@ export class SurplusIngestService {
             // The notice date and the surplus at notice belong to the case,
             // so every claimant takes them, as every claimant did when the
             // read happened at creation.
-            ...(extract.noticeDate
+            // Except a date a person typed: they read it off the clerk's
+            // record, and it outranks a read of a scan.
+            ...(extract.noticeDate && readerMayWriteNotice(row)
               ? { noticeDate: new Date(`${extract.noticeDate}T00:00:00`), noticeConfirmed: true }
               : {}),
             ...(extract.surplusAtNotice ? { surplusAtNotice: extract.surplusAtNotice } : {}),
@@ -771,6 +776,8 @@ export class SurplusIngestService {
         ownerMailingStreet: true,
         ownerAddressSource: true,
         dedupeUid: true,
+        noticeConfirmed: true,
+        noticeDateSource: true,
       } as const;
       let existing = await this.prisma.surplusDetail.findFirst({
         where: { organizationId, dedupeUid },
@@ -1115,6 +1122,9 @@ export class SurplusIngestService {
       claimStatus: string | null;
       ownerMailingStreet: string | null;
       ownerAddressSource: string | null;
+      /** Optional so older callers and specs still type; absent reads as not locked. */
+      noticeConfirmed?: boolean;
+      noticeDateSource?: string | null;
     },
     detail: SurplusCaseDetail,
     verdict: ReturnType<typeof classifyCase>,
@@ -1151,7 +1161,7 @@ export class SurplusIngestService {
         ownerMailingZip: mine.zip,
         ownerMailingCountry: mine.country ?? null,
         ownerAddressSource: mine.source,
-        ...(notice?.noticeDate
+        ...(notice?.noticeDate && readerMayWriteNotice(existing)
           ? { noticeDate: new Date(`${notice.noticeDate}T00:00:00`), noticeConfirmed: true }
           : {}),
         ...(notice?.surplusAtNotice ? { surplusAtNotice: notice.surplusAtNotice } : {}),

@@ -807,6 +807,11 @@ model SurplusDetail {
   /// Until the notice date is confirmed with the clerk the countdown is a
   /// guess, and the card says so rather than showing a confident number.
   noticeConfirmed     Boolean   @default(false)
+  /// 'manual' when a person typed the notice date. A typed date is one they
+  /// read off the clerk's record, so the notice reader never overwrites it.
+  /// Null for a date the reader or an import wrote, which a later read of a
+  /// newer notice may still correct. Unticking the confirmed box clears it.
+  noticeDateSource    String?
   /// Starts the separate 60-day clock for filing the assignment.
   certOfDisbursements DateTime?
 
