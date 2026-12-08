@@ -18,5 +18,5 @@ export function letterDayLabel(at: Date | string | null | undefined): string {
  * and LETTERS_CALL_DAY in apps/api/src/surplus/surplus-letters.util.ts.
  */
 export const LETTERS_FROM_DAY = 50;
-export const LETTERS_TO_DAY = 110;
+export const LETTERS_TO_DAY = 150;
 export const LETTERS_CALL_DAY = 100;
