@@ -46,6 +46,19 @@ describe('claimantLetterKind', () => {
 });
 
 describe('envelopesFor', () => {
+  it('writes to nobody on a case with somebody else\'s claim on file, unless it is rated B', () => {
+    const r = row('c', { claimStatus: 'pending', noticeDate: daysAgo(150), saleDate: daysAgo(170), heirs: [heir('h1')] });
+    expect(envelopesFor(r, NOW)).toEqual([]);
+    expect(envelopesFor({ ...r, reviewRating: 'B' }, NOW).length).toBe(2);
+  });
+
+  it('writes to nobody past day 340, and to an A case from day 50 after the sale', () => {
+    expect(envelopesFor(row('d', { noticeDate: daysAgo(345) }), NOW)).toEqual([]);
+    const early = row('e', { noticeDate: daysAgo(40), saleDate: daysAgo(60) });
+    expect(envelopesFor(early, NOW)).toEqual([]);
+    expect(envelopesFor({ ...early, reviewRating: 'A' }, NOW).length).toBe(1);
+  });
+
   it('writes to the claimant first, then the relatives closest first', () => {
     const r = row('a', {
       heirs: [heir('h2', { priority: 6, priorityLabel: 'Neighbor', role: 'neighbor' }), heir('h1', { priority: 1, priorityLabel: 'Spouse' })],

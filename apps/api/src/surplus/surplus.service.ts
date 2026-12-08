@@ -31,6 +31,7 @@ import { CLAIM_STATUS_LABEL } from './surplus-classify.util';
 import { nameSearchPlan } from './surplus-name-search.util';
 import { leadSearchUrl, messageUrl, platformLabel, socialSearchLinks } from './surplus-social.util';
 import { sameClaimantName, traceState, TRACE_MIN_AGE_DAYS } from './surplus-skiptrace.util';
+import { caseOutreach, claimOnFile } from './surplus-outreach-gate.util';
 import { pauseOffer, shortWindow } from './surplus-windows.util';
 import { callOrder } from './surplus-call-order.util';
 import { heirRow, phoneTail } from './surplus-heirs.util';
@@ -3565,7 +3566,15 @@ export class SurplusService {
     // What the case still has to settle, read off the row itself, and what
     // to do about it when nobody has set a next action.
     const questions = caseQuestions(row);
-    return { ...row, questions, suggestions: caseSuggestions(row, questions) };
+    // What the outreach rules say about the case, for the panel to show
+    // before somebody sends by hand. A manual send is warned, never refused.
+    const outreach = caseOutreach(row as any, { channel: 'call' });
+    return {
+      ...row,
+      outreachWarning: outreach.ok ? null : outreach.detail,
+      questions,
+      suggestions: caseSuggestions(row, questions),
+    };
   }
 
   /**
@@ -3675,6 +3684,7 @@ export class SurplusService {
       livingHeirCount,
       callableHeirCount,
       callableAssociateCount,
+      claimOnFile: claimOnFile(d),
       onHold: !!d.heldAt,
       holdReason: d.holdReason || null,
       holdUntil: d.holdUntil || null,

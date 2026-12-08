@@ -54,7 +54,8 @@ describe('drip steps', () => {
   it('skips an email to a claimant who opted out (this branch never checked)', async () => {
     const { svc, emails } = sendStub();
     const out = await dispatch(svc, claimant(true), 'EMAIL');
-    expect(out.kind).toBe('SKIPPED');
+    // A surplus claimant's opt-out ends the drip under the outreach rules.
+    expect(out.kind).toBe('RULED_OUT');
     expect(emails).toHaveLength(0);
   });
 
@@ -86,9 +87,9 @@ describe('drip steps', () => {
     expect(emails[0].to).toBe('ricardo@example.com');
   });
 
-  it('skips the son once he opted out himself', async () => {
+  it('stops the son\'s drip once he opted out himself', async () => {
     const { svc, texts } = sendStub({ heir: son({ doNotCall: true }) });
-    expect((await dispatch(svc, claimant(false), 'TEXT', 'heir-1')).kind).toBe('SKIPPED');
+    expect((await dispatch(svc, claimant(false), 'TEXT', 'heir-1')).kind).toBe('RULED_OUT');
     expect(texts).toHaveLength(0);
   });
 });

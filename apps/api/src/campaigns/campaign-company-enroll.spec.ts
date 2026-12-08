@@ -29,6 +29,8 @@ function stub(campaign: { brandId: string | null; brand?: any; name?: string }, 
       findMany: jest.fn(async () => [full]),
     },
     lead: { findUnique: jest.fn(async () => lead) },
+    // An open case inside the window: the outreach rules let it through.
+    surplusDetail: { findUnique: jest.fn(async () => ({ claimStatus: 'open', stage: 'New' })) },
     brandModule: {
       findUnique: jest.fn(async ({ where }: any) => {
         const k = where.organizationId_module;

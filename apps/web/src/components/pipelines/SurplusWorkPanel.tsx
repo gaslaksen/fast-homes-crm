@@ -244,6 +244,12 @@ export interface SurplusPanelLead {
   } | null;
   credibilitySentAt: string | null;
   credibilityChannels: string[];
+  /**
+   * What the outreach rules say about the case (a claim on file, past the
+   * cutoff, before day 110, on hold), or null. Automated outreach is blocked
+   * by the API; a send by hand is warned with this and still goes.
+   */
+  outreachWarning?: string | null;
   /** Every envelope on this claim, newest first. */
   letters: {
     id: string;
@@ -2969,6 +2975,8 @@ export default function SurplusWorkPanel({
             // row on hand is still the previous lead's, and its email, phone
             // and do-not-contact flag must never reach this lead's composer.
             fullLead?.id === lead.id ? (
+              <>
+              {lead.outreachWarning && <OutreachWarning text={lead.outreachWarning} />}
               <MessageComposer
                 key={lead.id}
                 leadId={lead.id}
@@ -2988,6 +2996,7 @@ export default function SurplusWorkPanel({
                   onChanged();
                 }}
               />
+              </>
             ) : (
               <div style={{ fontSize: 12, color: 'var(--faint)' }}>Loading composer...</div>
             )
@@ -6060,6 +6069,29 @@ function ContactLine({ lead }: { lead: SurplusPanelLead }) {
 }
 
 /**
+ * The outreach rules' word on the case, above anything that sends by hand.
+ * Drips, letters and the cadence are blocked by the API; a person is told
+ * why and decides. A reply to someone who wrote in is always fine.
+ */
+function OutreachWarning({ text }: { text: string }) {
+  return (
+    <div
+      role="note"
+      style={{
+        fontSize: 11.5,
+        color: 'var(--amber)',
+        background: 'var(--bg2)',
+        borderRadius: 6,
+        padding: '5px 8px',
+        marginBottom: 6,
+      }}
+    >
+      {text} Automated outreach is paused. You can still send by hand, and replying to someone who wrote in is always fine.
+    </div>
+  );
+}
+
+/**
  * The Instant Credibility packet from the panel: website, Sunbiz filing,
  * one-pager and callback number, by text or email, as Dig Deeper. Shows when
  * it last went out so a follow-up call does not send the same links twice,
@@ -6128,6 +6160,11 @@ function CredibilityBlock({
         fontSize: 12,
       }}
     >
+      {lead.outreachWarning && (
+        <div style={{ flexBasis: '100%' }}>
+          <OutreachWarning text={lead.outreachWarning} />
+        </div>
+      )}
       <span style={{ fontWeight: 700 }}>Credibility packet</span>
       {lead.credibilitySentAt ? (
         <span style={{ color: 'var(--mint)' }}>

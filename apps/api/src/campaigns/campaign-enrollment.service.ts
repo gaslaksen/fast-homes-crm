@@ -26,6 +26,7 @@ export interface CampaignEditPreview {
   backlogToSpread: number;
 }
 import { moduleForSource } from '../companies/companies.service';
+import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
 import {
   HEIR_CONTACT_SELECT,
   HeirContact,
@@ -191,6 +192,15 @@ export class CampaignEnrollmentService {
     // can still be enrolled (their own opt-out is heirBlockedReason above).
     if (!heir && lead.doNotContact) {
       throw new BadRequestException('Lead is marked Do Not Contact, so cannot be enrolled in a drip campaign');
+    }
+    // The surplus outreach rules: a drip is automated, so any refusal stops
+    // the enrollment (a claim on file, the window, a hold, the dead claimant).
+    if (lead.source === 'SURPLUS') {
+      const d = await this.prisma.surplusDetail.findUnique({ where: { leadId }, select: OUTREACH_CASE_SELECT });
+      if (d) {
+        const gate = outreachCriteria({ ...d, doNotContact: lead.doNotContact }, heir, { channel: 'drip' });
+        if (!gate.ok) throw new BadRequestException(`${who === 'Lead' ? 'Not enrolled' : `${who} not enrolled`}: ${gate.detail}`);
+      }
     }
 
     const recipientKey = heirId || '';

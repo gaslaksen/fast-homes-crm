@@ -131,7 +131,11 @@ export class SurplusOutreachService {
             emailed: newerTick(sent.emailed, logged('emailed')) || null,
             letter: sent.letter || null,
           };
-          const touch = touchDue({ reachable: personReachable(p), done, ticks: personTicks }, !!r.heldAt);
+          // A case waiting on a hold or on the clerk's ruling is never "due".
+          const touch = touchDue(
+            { reachable: personReachable(p), done, ticks: personTicks },
+            !!r.heldAt || r.queue === SurplusQueue.CLAIM_ON_FILE,
+          );
           return {
             heirId: p.heirId,
             name: p.name,

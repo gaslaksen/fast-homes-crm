@@ -21,6 +21,7 @@
  * logged search rather than off a date somebody remembered to set.
  */
 
+import { OUTREACH_CASE_SELECT, caseOutreach } from './surplus-outreach-gate.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
@@ -200,6 +201,7 @@ export class SurplusCadenceService {
         sellerPhone: true,
         surplusDetail: {
           select: {
+            ...OUTREACH_CASE_SELECT,
             phone2: true,
             phone3: true,
             phone4: true,
@@ -230,6 +232,9 @@ export class SurplusCadenceService {
     for (const lead of leads) {
       const d = lead.surplusDetail;
       if (!d) continue;
+      // The outreach rules about the case: no recheck or remail on a claim on
+      // file, a case past the cutoff or before its window, or a closed one.
+      if (!caseOutreach(d, { channel: 'letter', now }).ok) continue;
       const name = `${lead.sellerFirstName || ''} ${lead.sellerLastName || ''}`.trim() || 'the claimant';
       const callable =
         [
