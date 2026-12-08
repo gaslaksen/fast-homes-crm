@@ -234,8 +234,9 @@ Other pipelines and companies:
   `forLead` reads the `brands` row of the company that runs the lead's
   pipeline (`brand_modules`). Never hard-code a company name, phone, website,
   email domain or the AI name "Dax" in anything a seller sees; read the
-  brand. An empty brands column falls back to the old Railway variable or
-  constant (`legacyFor`). Leads have no company column, and
+  brand. Admins edit the brands rows on Settings > Companies (sender name,
+  AI name, email setup, packet links). An empty column falls back to the
+  old Railway variable or constant (`legacyFor`). Leads have no company column, and
   `checkSameCompany` refuses enrolling a lead in another company's campaign.
 
 ## Before opening a PR

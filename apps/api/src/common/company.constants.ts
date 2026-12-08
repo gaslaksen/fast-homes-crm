@@ -72,6 +72,8 @@ export interface Brand {
   onePagerUrl?: string | null;
   /** The name the AI texts as. "Dax" unless the company set another. */
   personaName?: string;
+  /** The sender name on the compliance footer. Null uses the old setting, else the company name. */
+  senderIdText?: string | null;
 }
 
 /** The AI's name when a company has not set one. */

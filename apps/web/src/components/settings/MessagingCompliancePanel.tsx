@@ -1,14 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { settingsAPI } from '@/lib/api';
+import Link from 'next/link';
+import { companiesAPI, settingsAPI } from '@/lib/api';
 
 interface Compliance {
   optOutEnabled: boolean;
   optOutText: string;
   senderIdEnabled: boolean;
-  senderIdText: string;
-  senderIdTextDigDeeper: string;
   periodicEnabled: boolean;
   periodicDays: number;
 }
@@ -17,11 +16,15 @@ const DEFAULTS: Compliance = {
   optOutEnabled: true,
   optOutText: 'Reply STOP to stop texting',
   senderIdEnabled: true,
-  senderIdText: 'Quick Cash Home Buyers',
-  senderIdTextDigDeeper: 'D.I.G. Deeper LLC',
   periodicEnabled: false,
   periodicDays: 30,
 };
+
+/** One company's sender name, as Settings > Companies holds it. */
+interface CompanySender {
+  name: string;
+  senderId: string;
+}
 
 /**
  * Settings > Messaging Compliance.
@@ -31,9 +34,9 @@ const DEFAULTS: Compliance = {
  * send path (not written by the AI) to the first message to each lead, and
  * again on an interval when periodic re-send is on.
  *
- * The sender name is per company: surplus leads are texted under D.I.G.
- * Deeper's own A2P campaign, everyone else under Quick Cash's, and carriers
- * check the name against the campaign.
+ * The sender name is per company, set on Settings > Companies: each
+ * company texts under its own A2P campaign, and carriers check the name
+ * against it. This panel switches it on and off and previews it.
  */
 export default function MessagingCompliancePanel() {
   const [settings, setSettings] = useState<Compliance>(DEFAULTS);
@@ -41,8 +44,20 @@ export default function MessagingCompliancePanel() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [senders, setSenders] = useState<CompanySender[]>([]);
 
   useEffect(() => {
+    companiesAPI
+      .settings()
+      .then((res) =>
+        setSenders(
+          (res.data || []).map((c: any) => ({
+            name: c.effective.companyName,
+            senderId: c.effective.senderIdText || c.effective.companyName,
+          })),
+        ),
+      )
+      .catch(() => setSenders([]));
     settingsAPI
       .getCompliance()
       .then((res) => setSettings({ ...DEFAULTS, ...res.data }))
@@ -59,7 +74,8 @@ export default function MessagingCompliancePanel() {
     setSaving(true);
     setError(null);
     try {
-      const res = await settingsAPI.updateCompliance(settings);
+      const { optOutEnabled, optOutText, senderIdEnabled, periodicEnabled, periodicDays } = settings;
+      const res = await settingsAPI.updateCompliance({ optOutEnabled, optOutText, senderIdEnabled, periodicEnabled, periodicDays });
       setSettings({ ...DEFAULTS, ...res.data });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
@@ -75,10 +91,7 @@ export default function MessagingCompliancePanel() {
     [settings.senderIdEnabled ? senderId : '', settings.optOutEnabled ? settings.optOutText : '']
       .filter(Boolean)
       .join('\n');
-  const previews = [
-    { label: 'Quick Cash leads', text: footerFor(settings.senderIdText) },
-    { label: 'Surplus leads (D.I.G. Deeper)', text: footerFor(settings.senderIdTextDigDeeper) },
-  ];
+  const previews = senders.map((c) => ({ label: c.name, text: footerFor(c.senderId) }));
 
   if (loading) {
     return (
@@ -135,30 +148,13 @@ export default function MessagingCompliancePanel() {
               Make SMS compliant by adding sender information
             </span>
           </label>
-          <label className="block mt-3 ml-[26px] text-xs font-medium text-gray-600 dark:text-gray-400">
-            Quick Cash leads (property)
-          </label>
-          <input
-            type="text"
-            value={settings.senderIdText}
-            disabled={!settings.senderIdEnabled}
-            maxLength={160}
-            onChange={(e) => patch({ senderIdText: e.target.value })}
-            placeholder="Quick Cash Home Buyers"
-            className="mt-1 ml-[26px] w-[calc(100%-26px)] px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white disabled:opacity-50 disabled:bg-gray-50 dark:disabled:bg-gray-950"
-          />
-          <label className="block mt-3 ml-[26px] text-xs font-medium text-gray-600 dark:text-gray-400">
-            Surplus leads (D.I.G. Deeper)
-          </label>
-          <input
-            type="text"
-            value={settings.senderIdTextDigDeeper}
-            disabled={!settings.senderIdEnabled}
-            maxLength={160}
-            onChange={(e) => patch({ senderIdTextDigDeeper: e.target.value })}
-            placeholder="D.I.G. Deeper LLC"
-            className="mt-1 ml-[26px] w-[calc(100%-26px)] px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white disabled:opacity-50 disabled:bg-gray-50 dark:disabled:bg-gray-950"
-          />
+          <p className="mt-2 ml-[26px] text-xs text-gray-500 dark:text-gray-400">
+            Each company&apos;s sender name is set on{' '}
+            <Link href="/settings/companies" className="text-blue-600 hover:underline">
+              Settings, Companies
+            </Link>
+            . The preview below shows each one.
+          </p>
         </div>
 
         {/* Periodic re-send */}

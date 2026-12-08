@@ -75,8 +75,8 @@ const SAMPLE_DATA: Record<string, string> = {
   '{{state}}': 'NC',
   '{{offerAmount}}': '$185,000',
   '{{arvEstimate}}': '$265,000',
-  '{{companyName}}': 'Fast Homes',
-  '{{senderName}}': 'Fast Homes Team',
+  '{{companyName}}': 'Your Company',
+  '{{senderName}}': 'Your Company',
 };
 
 function renderPreview(body: string): string {

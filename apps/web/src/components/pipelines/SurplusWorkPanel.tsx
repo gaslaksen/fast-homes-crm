@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCompanies } from '@/lib/companies';
 import CommunicationsTimeline from '@/components/communications/CommunicationsTimeline';
 import AutomatedSendsSwitch from '@/components/communications/AutomatedSendsSwitch';
 import MessageComposer, { type EmailAction } from '@/components/communications/MessageComposer';
@@ -4440,6 +4441,9 @@ function SocialBlock({
 }) {
   const social = lead.social!;
   const [findOpen, setFindOpen] = useState(false);
+  // The company that runs surplus in this account (Settings > Companies).
+  const { companyForSource } = useCompanies();
+  const surplusCompany = companyForSource('SURPLUS')?.legalName || 'our company';
   // The person, not the estate: the profile was Odessa Rainwater's, never "Estate of".
   const who = lead.claimant.replace(/^(the\s+)?estate\s+of\s+/i, '').trim() || lead.claimant;
   const mine = social.profiles.filter((p) => !p.heirId);
@@ -4471,7 +4475,7 @@ function SocialBlock({
   const confirmed = mine.filter((p) => p.status === 'confirmed').length;
   const sender = [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ') || 'the team';
   const copyOpener = async () => {
-    const text = socialOpener(who, sender, 'D.I.G. Deeper LLC', null);
+    const text = socialOpener(who, sender, surplusCompany, null);
     try {
       await navigator.clipboard.writeText(text);
       say('Opener copied. Paste it into the message.');

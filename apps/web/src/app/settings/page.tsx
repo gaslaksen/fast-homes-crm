@@ -84,6 +84,21 @@ export default function SettingsPage() {
       <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-6">Settings</h2>
 
+        {/* Companies */}
+        <Link
+          href="/settings/companies"
+          className="card max-w-2xl mb-6 flex items-center justify-between hover:shadow-md transition-shadow"
+        >
+          <div>
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Companies</h3>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Each company&apos;s name, phone, website, email setup, texting sender name, AI name and credibility
+              links, as sellers see them.
+            </p>
+          </div>
+          <span className="text-primary-600 font-medium text-sm">Edit companies &rarr;</span>
+        </Link>
+
         {/* AI Prompts Link */}
         <Link
           href="/settings/prompts"
@@ -106,7 +121,7 @@ export default function SettingsPage() {
           <div>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Surplus Scripts and Letters</h3>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              The phone script, voicemail and letters for Dig Deeper claimants. Every edit is a new version
+              The phone script, voicemail and letters for surplus claimants. Every edit is a new version
               and each call records which one was on screen.
             </p>
           </div>

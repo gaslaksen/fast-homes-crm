@@ -398,7 +398,7 @@ function TeamPageInner() {
           <h2 className="font-bold text-gray-900 dark:text-gray-100 mb-1">Shared Email</h2>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Outbound email is sent through Mailgun. Initial lead outreach and campaign
-            emails go out from <span className="font-mono">deals@quickcashhomebuyers.com</span>,
+            emails go out from each company&apos;s From address (Settings, Companies),
             and replies from a conversation are sent from the logged-in team member. No
             connection step is required.
           </p>
