@@ -88,7 +88,7 @@ describe('SurplusService.list letters view', () => {
     return { svc, prisma };
   }
 
-  it('asks for A and B Tier sold 50 to 110 days ago, ignoring the queue and early toggle', async () => {
+  it('asks for A and B Tier sold 50 to 150 days ago, ignoring the queue and early toggle', async () => {
     const { svc, prisma } = listWith([row('a', 60)]);
     const out = await svc.list({ letters: true, queue: 'call', hideEarly: true, group: 'lead' } as any);
     const where = prisma.lead.findMany.mock.calls[0][0].where.surplusDetail.is;
@@ -99,11 +99,11 @@ describe('SurplusService.list letters view', () => {
     expect(out.data.map((r: any) => r.id)).toEqual(['a']);
   });
 
-  it('keeps day 50 to 110 exactly, oldest sale first, all on one page', async () => {
-    const rows = [row('d49', 49), row('d50', 50), row('d105', 105), row('d110', 110), row('d111', 111), row('d80', 80)];
+  it('keeps day 50 to 150 exactly, oldest sale first, all on one page', async () => {
+    const rows = [row('d49', 49), row('d50', 50), row('d105', 105), row('d130', 130), row('d150', 150), row('d151', 151), row('d80', 80)];
     const { svc } = listWith(rows);
     const out = await svc.list({ letters: true, group: 'lead', pageSize: 1000 } as any);
-    expect(out.data.map((r: any) => r.id)).toEqual(['d110', 'd105', 'd80', 'd50']);
+    expect(out.data.map((r: any) => r.id)).toEqual(['d150', 'd130', 'd105', 'd80', 'd50']);
     expect(out.pageSize).toBe(1000);
   });
 

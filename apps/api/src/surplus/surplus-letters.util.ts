@@ -1,7 +1,8 @@
 /**
- * The Letters view: A and B Tier cases between day 50 and day 110 after the
- * SALE, the stretch where the team writes to the claimant before the case is
- * workable by phone.
+ * The Letters view: A and B Tier cases between day 50 and day 150 after the
+ * SALE, the stretch where the team writes to the claimant. It ran to day 110,
+ * before the case is workable by phone; the owner widened it to day 150 on
+ * 2026-12-08 so letters keep going out to cases already in A/B calling.
  *
  * An owner's exception to the day-110 workable window (SURPLUS_EARLY_DAYS),
  * which counts from the notice: letters may go out from day 50 after the sale.
@@ -13,7 +14,7 @@ import { SurplusStage } from '@fast-homes/shared';
 /** First day after the sale a case shows in the Letters view. */
 export const LETTERS_FROM_DAY = 50;
 /** Last day after the sale a case shows in the Letters view. */
-export const LETTERS_TO_DAY = 110;
+export const LETTERS_TO_DAY = 150;
 /** From this day the file is ready to move into A/B calling. */
 export const LETTERS_CALL_DAY = 100;
 /** The review ratings the Letters view takes. */
