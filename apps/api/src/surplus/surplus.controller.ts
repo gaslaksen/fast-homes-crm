@@ -29,6 +29,7 @@ import { SurplusPruneService } from './surplus-prune.service';
 import { SurplusSessionService } from './surplus-session.service';
 import { SurplusPrintRunService } from './surplus-print-run.service';
 import { SurplusRatingService } from './surplus-rating.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 /**
  * A probate filing upload. PDFs only and capped, because this goes straight to
@@ -1320,6 +1321,12 @@ export class SurplusController {
   }
 
   /** Pause several cases with one reason and one revisit date. Body: { ids, reason, until? } */
+  @Audited({
+    action: 'surplus.bulk_hold',
+    area: 'surplus',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} put on hold${c.body?.reason ? `: ${c.body.reason}` : ''}`,
+  })
   @Post('bulk-hold')
   async bulkHold(@Body() body: any, @Headers('authorization') authHeader?: string) {
     const { organizationId, userId } = this.decodeToken(authHeader);
@@ -1327,6 +1334,12 @@ export class SurplusController {
     return this.prune.bulkHold(ids, { reason: body?.reason, until: body?.until || null }, organizationId || null, userId || null);
   }
 
+  @Audited({
+    action: 'surplus.bulk_delete',
+    area: 'surplus',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} deleted`,
+  })
   @Post('bulk-delete')
   async bulkDelete(@Body() body: { ids: string[] }, @Headers('authorization') authHeader?: string) {
     if (!Array.isArray(body?.ids) || body.ids.length === 0) {
@@ -1446,6 +1459,12 @@ export class SurplusController {
    * Bulk stage change, including marking dead. The board can select a rack of
    * properties and clear them in one call.
    */
+  @Audited({
+    action: 'surplus.bulk_stage',
+    area: 'surplus',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} moved to ${c.body?.stage}${c.body?.deadReason ? ` (${c.body.deadReason})` : ''}`,
+  })
   @Post('bulk-stage')
   async bulkStage(
     @Body() body: { ids: string[]; stage: string; deadReason?: string | null; deadNote?: string | null; deadOverride?: boolean | null },

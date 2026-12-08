@@ -42,6 +42,7 @@ import { SurplusModule } from './surplus/surplus.module';
 import { DigestModule } from './digest/digest.module';
 import { WebInquiriesModule } from './web-inquiries/web-inquiries.module';
 import { CompaniesModule } from './companies/companies.module';
+import { AuditModule } from './audit/audit.module';
 
 @Module({
   imports: [
@@ -88,6 +89,7 @@ import { CompaniesModule } from './companies/companies.module';
     DigestModule,
     WebInquiriesModule,
     CompaniesModule,
+    AuditModule,
   ],
   // Every route needs a verified token unless it is marked @Public().
   providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],

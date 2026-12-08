@@ -7,6 +7,7 @@ import { memoryStorage } from 'multer';
 import * as jwt from 'jsonwebtoken';
 import { TaxSalesService } from './tax-sales.service';
 import { TaxSaleImportService } from './tax-sale-import.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 const IMPORT_UPLOAD_OPTIONS = {
   storage: memoryStorage(),
@@ -138,6 +139,12 @@ export class TaxSalesController {
    * Set the work status on the checked leads. Marking a batch Dead from the
    * board goes through here.
    */
+  @Audited({
+    action: 'tax_sales.bulk_status',
+    area: 'tax_sales',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} set to ${c.body?.status}`,
+  })
   @Post('bulk-status')
   async bulkStatus(
     @Body() body: { ids: string[]; status: string },
@@ -151,6 +158,12 @@ export class TaxSalesController {
     return this.taxSales.bulkStatus(body.ids, body.status, organizationId);
   }
 
+  @Audited({
+    action: 'tax_sales.bulk_delete',
+    area: 'tax_sales',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} deleted`,
+  })
   @Post('bulk-delete')
   async bulkDelete(@Body() body: { ids: string[] }, @Headers('authorization') authHeader?: string) {
     if (!Array.isArray(body?.ids) || body.ids.length === 0) {

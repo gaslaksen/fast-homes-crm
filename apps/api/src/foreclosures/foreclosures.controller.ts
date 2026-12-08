@@ -13,6 +13,7 @@ import { ForeclosureDocumentService } from './foreclosure-document.service';
 import { ForeclosureFilingService } from './foreclosure-filing.service';
 import { ForeclosureRulesService } from './foreclosure-rules.service';
 import { ForeclosureSignalsService } from './foreclosure-signals.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 const IMPORT_UPLOAD_OPTIONS = {
   storage: memoryStorage(),
@@ -333,6 +334,12 @@ export class ForeclosuresController {
    * Set the work status on the checked leads. Marking a batch Dead from the
    * board goes through here.
    */
+  @Audited({
+    action: 'foreclosures.bulk_status',
+    area: 'foreclosures',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} set to ${c.body?.status}`,
+  })
   @Post('bulk-status')
   async bulkStatus(
     @Body() body: { ids: string[]; status: string },
@@ -346,6 +353,12 @@ export class ForeclosuresController {
     return this.foreclosures.bulkStatus(body.ids, body.status, organizationId);
   }
 
+  @Audited({
+    action: 'foreclosures.bulk_delete',
+    area: 'foreclosures',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} deleted`,
+  })
   @Post('bulk-delete')
   async bulkDelete(
     @Body() body: { ids: string[] },
@@ -378,6 +391,12 @@ export class ForeclosuresController {
     return this.foreclosures.mergeDuplicates({ organizationId, apply: body?.apply === true });
   }
 
+  @Audited({
+    action: 'foreclosures.bulk_skiptrace',
+    area: 'foreclosures',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} sent to skip trace`,
+  })
   @Post('bulk-skiptrace')
   async bulkSkiptrace(
     @Body() body: { ids: string[] },

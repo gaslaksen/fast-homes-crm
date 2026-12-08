@@ -9,6 +9,7 @@ import { AiInsightService } from './ai-insight.service';
 import { LeadPhonesService } from '../phone-numbers/lead-phones.service';
 import { LeadStatus, LeadSource } from '@fast-homes/shared';
 import * as jwt from 'jsonwebtoken';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 const IMPORT_UPLOAD_OPTIONS = {
   storage: memoryStorage(),
@@ -118,16 +119,34 @@ export class LeadsController {
     return this.leadsService.backfillMissingCityState();
   }
 
+  @Audited({
+    action: 'leads.bulk_delete',
+    area: 'leads',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} deleted`,
+  })
   @Post('bulk-delete')
   async bulkDelete(@Body() body: { ids: string[] }) {
     return this.leadsService.bulkDelete(body.ids);
   }
 
+  @Audited({
+    action: 'leads.bulk_status',
+    area: 'leads',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} set to ${c.body?.status}`,
+  })
   @Post('bulk-status')
   async bulkUpdateStatus(@Body() body: { ids: string[]; status: LeadStatus }) {
     return this.leadsService.bulkUpdateStatus(body.ids, body.status);
   }
 
+  @Audited({
+    action: 'leads.bulk_source',
+    area: 'leads',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} moved to source ${c.body?.source}`,
+  })
   @Post('bulk-source')
   async bulkUpdateSource(@Body() body: { ids: string[]; source: LeadSource }) {
     return this.leadsService.bulkUpdateSource(body.ids, body.source);

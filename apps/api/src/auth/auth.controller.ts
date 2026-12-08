@@ -1,4 +1,6 @@
-import { Controller, Post, Get, Patch, Delete, Body, Headers, Param, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Body, Headers, Param, Req, Optional, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { Audited } from '../audit/audited.decorator';
 import { AuthService } from './auth.service';
 import * as jwt from 'jsonwebtoken';
 import { ConfigService } from '@nestjs/config';
@@ -10,7 +12,37 @@ export class AuthController {
   constructor(
     private authService: AuthService,
     private config: ConfigService,
+    /** The account's audit log, for sign-ins. Optional only so specs can build it bare. */
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /**
+   * Each sign-in, good or bad, on the account's audit log with the IP. A
+   * failed one is only logged for an email that belongs to somebody, since
+   * nobody's log is the place for a stranger's typo.
+   */
+  private async auditSignIn(req: any, email: string, ok: boolean, reason?: string) {
+    if (!this.audit) return;
+    try {
+      const who = await this.authService.accountOfEmail(email);
+      if (!who) return;
+      const ip = String(req?.headers?.['x-forwarded-for'] || req?.ip || '').split(',')[0].trim() || null;
+      await this.audit.record({
+        organizationId: who.organizationId,
+        actorUserId: who.id,
+        actorName: who.name,
+        action: ok ? 'auth.sign_in' : 'auth.sign_in_failed',
+        area: 'sign_in',
+        targetType: 'user',
+        targetId: who.id,
+        targetLabel: String(email).toLowerCase().trim(),
+        summary: ok ? `${who.name} signed in` : `Failed sign-in for ${who.name}${reason ? `: ${reason}` : ''}`,
+        details: { ip, userAgent: String(req?.headers?.['user-agent'] || '').slice(0, 200) || null },
+      });
+    } catch {
+      // The sign-in answer never waits on, or fails because of, the log.
+    }
+  }
 
   private getUser(authHeader: string) {
     const token = authHeader?.replace('Bearer ', '');
@@ -24,10 +56,13 @@ export class AuthController {
 
   @Public()
   @Post('login')
-  async login(@Body() body: { email: string; password: string }) {
+  async login(@Body() body: { email: string; password: string }, @Req() req: any) {
     try {
-      return await this.authService.login(body.email, body.password);
+      const result = await this.authService.login(body.email, body.password);
+      void this.auditSignIn(req, body.email, true);
+      return result;
     } catch (err: any) {
+      void this.auditSignIn(req, body.email, false, err?.message === 'Invalid credentials' ? 'wrong password' : err?.message);
       throw new UnauthorizedException(err.message);
     }
   }
@@ -83,6 +118,12 @@ export class AuthController {
     return this.authService.getOrgUsers(decoded.organizationId);
   }
 
+  @Audited({
+    action: 'team.invite',
+    area: 'team',
+    summary: (c) => `${c.body?.firstName || ''} ${c.body?.lastName || ''} (${c.body?.email || ''}) invited as ${c.body?.role || 'AGENT'}`.replace(/^\s+/, ''),
+    target: (c) => ({ type: 'user', id: c.result?.user?.id, label: c.body?.email }),
+  })
   @Post('invite')
   async invite(
     @Headers('authorization') authHeader: string,
@@ -103,6 +144,13 @@ export class AuthController {
     return this.authService.changePassword(decoded.userId, body.currentPassword, body.newPassword);
   }
 
+  @Audited({
+    action: 'team.password_reset',
+    area: 'team',
+    load: (prisma, req) => prisma.user.findFirst({ where: { id: req.params?.userId, organizationId: req.user?.organizationId }, select: { id: true, email: true, firstName: true, lastName: true, role: true, phone: true, title: true, deactivatedAt: true } }),
+    summary: (c) => `Password reset for ${c.before?.email || 'a teammate'}`,
+    target: (c) => ({ type: 'user', id: c.params.userId, label: c.before?.email }),
+  })
   @Patch('team/:userId/password')
   async resetPassword(
     @Headers('authorization') authHeader: string,
@@ -114,6 +162,16 @@ export class AuthController {
     return this.authService.resetPassword(decoded.organizationId, userId, body.newPassword);
   }
 
+  @Audited({
+    action: 'team.update',
+    area: 'team',
+    load: (prisma, req) => prisma.user.findFirst({ where: { id: req.params?.userId, organizationId: req.user?.organizationId }, select: { id: true, email: true, firstName: true, lastName: true, role: true, phone: true, title: true, deactivatedAt: true } }),
+    summary: (c) =>
+      c.before && c.after && c.before.role !== c.after.role
+        ? `${c.after.email} role changed from ${c.before.role} to ${c.after.role}`
+        : `Profile of ${c.after?.email || c.before?.email || 'a teammate'} edited`,
+    target: (c) => ({ type: 'user', id: c.params.userId, label: c.after?.email || c.before?.email }),
+  })
   @Patch('team/:userId')
   async updateTeamMember(
     @Headers('authorization') authHeader: string,
@@ -127,6 +185,12 @@ export class AuthController {
     );
   }
 
+  @Audited({
+    action: 'account.rename',
+    area: 'team',
+    load: (prisma, req) => prisma.organization.findUnique({ where: { id: req.user?.organizationId || '' }, select: { name: true } }),
+    summary: (c) => `Business name changed from "${c.before?.name || ''}" to "${c.after?.name || ''}"`,
+  })
   @Patch('organization')
   async updateOrganization(
     @Headers('authorization') authHeader: string,
@@ -139,6 +203,13 @@ export class AuthController {
     return this.authService.updateOrganization(decoded.organizationId, body.name.trim());
   }
 
+  @Audited({
+    action: 'team.remove',
+    area: 'team',
+    load: (prisma, req) => prisma.user.findFirst({ where: { id: req.params?.userId, organizationId: req.user?.organizationId }, select: { id: true, email: true, firstName: true, lastName: true, role: true, phone: true, title: true, deactivatedAt: true } }),
+    summary: (c) => `${c.before?.firstName || ''} ${c.before?.lastName || ''} (${c.before?.email || ''}) removed from the team`.replace(/^\s+/, ''),
+    target: (c) => ({ type: 'user', id: c.params.userId, label: c.before?.email }),
+  })
   @Delete('team/:userId')
   async removeUser(
     @Headers('authorization') authHeader: string,
