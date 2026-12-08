@@ -11,7 +11,7 @@ import {
   QCHB_BRAND,
   brandForLeadSource,
 } from '../common/company.constants';
-import { moduleForSource } from './companies.service';
+import { moduleForSource } from './module-for-source';
 
 /** The brands row columns a Brand is built from. */
 export interface BrandRow {
@@ -31,6 +31,7 @@ export interface BrandRow {
   filingUrl?: string | null;
   onePagerUrl?: string | null;
   aiPersonaName?: string | null;
+  senderIdText?: string | null;
 }
 
 type Env = (name: string) => string | undefined;
@@ -102,6 +103,7 @@ export function brandFromRow(row: BrandRow, env: Env): Brand {
     filingUrl: clean(row.filingUrl) || old.filingUrl || null,
     onePagerUrl: clean(row.onePagerUrl) || old.onePagerUrl || null,
     personaName: clean(row.aiPersonaName) || DEFAULT_PERSONA_NAME,
+    senderIdText: clean(row.senderIdText),
   };
 }
 

@@ -61,6 +61,9 @@ model Brand {
   onePagerUrl      String?
   /// The name the AI texts as. Null is "Dax".
   aiPersonaName    String?
+  /// The sender name the compliance footer puts on a first text. Carriers
+  /// check it against the company's A2P campaign. Null uses legalName.
+  senderIdText     String?
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt

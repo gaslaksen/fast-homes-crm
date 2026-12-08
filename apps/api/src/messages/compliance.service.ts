@@ -1,6 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { BrandKey } from '../common/company.constants';
+import { Brand, BrandKey } from '../common/company.constants';
+
+/**
+ * The sender name on a company's compliance footer: the company's own
+ * (Settings > Companies), else the old fixed setting for your two
+ * companies, else the company's name. A customer's company never falls back
+ * to Quick Cash's name.
+ */
+export function senderIdFor(settings: ComplianceSettings, brand: BrandKey | Brand): string {
+  const b = typeof brand === 'string' ? null : brand;
+  const key = typeof brand === 'string' ? brand : brand.key;
+  if (b?.senderIdText) return b.senderIdText;
+  if (key === 'digdeeper') return settings.senderIdTextDigDeeper;
+  if (key === 'qchb') return settings.senderIdText;
+  return b?.companyName || '';
+}
 
 const SINGLETON_ID = 'default';
 
@@ -81,8 +96,8 @@ export class ComplianceService {
    * the lead's brand's: carriers check it against the campaign the text goes
    * out under.
    */
-  buildFooter(settings: ComplianceSettings, brand: BrandKey = 'qchb'): string {
-    const senderId = brand === 'digdeeper' ? settings.senderIdTextDigDeeper : settings.senderIdText;
+  buildFooter(settings: ComplianceSettings, brand: BrandKey | Brand = 'qchb'): string {
+    const senderId = senderIdFor(settings, brand);
     const parts: string[] = [];
     if (settings.senderIdEnabled && senderId) parts.push(senderId);
     if (settings.optOutEnabled && settings.optOutText) parts.push(settings.optOutText);
@@ -98,7 +113,7 @@ export class ComplianceService {
   async shouldAttachFooter(
     settings: ComplianceSettings,
     lastSentAt: Date | null | undefined,
-    brand: BrandKey = 'qchb',
+    brand: BrandKey | Brand = 'qchb',
   ): Promise<boolean> {
     if (!this.buildFooter(settings, brand)) return false;
     if (!lastSentAt) return true;

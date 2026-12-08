@@ -169,7 +169,7 @@ export default function SurplusTemplatesPage() {
           </Link>
           <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mt-2">Surplus Scripts and Letters</h2>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 max-w-2xl">
-            What the dialer shows during a Dig Deeper call, and the letters the team sends. Saving makes a new
+            What the dialer shows during a surplus call, and the letters the team sends. Saving makes a new
             version; every call records the version that was on screen, so wording can be tested against
             connect and close rates.
           </p>

@@ -60,6 +60,10 @@ export const authAPI = {
 // The companies the signed-in user can switch between, each with its pipelines.
 export const companiesAPI = {
   list: () => api.get('/companies'),
+  /** Settings > Companies: each company's stored details and what sends use. */
+  settings: () => api.get('/companies/settings'),
+  /** An admin's edit to one company. Empty strings clear a field. */
+  update: (id: string, patch: Record<string, unknown>) => api.patch(`/companies/${id}`, patch),
 };
 
 export const leadsAPI = {

@@ -240,12 +240,12 @@ export class MessagesService {
       const compliance = await this.complianceService.get();
       // The sender name must be the company whose campaign the text goes out
       // under, which resolveForLead has just made the lead's own brand.
-      const brandKey = (await this.brandFor(lead)).key;
-      const footer = this.complianceService.buildFooter(compliance, brandKey);
+      const sendingBrand = await this.brandFor(lead);
+      const footer = this.complianceService.buildFooter(compliance, sendingBrand);
       const attach = await this.complianceService.shouldAttachFooter(
         compliance,
         heirId ? heirFooter?.complianceFooterSentAt ?? null : lead.complianceFooterSentAt,
-        brandKey,
+        sendingBrand,
       );
       if (attach) {
         const withFooter = this.complianceService.applyFooter(text, footer);

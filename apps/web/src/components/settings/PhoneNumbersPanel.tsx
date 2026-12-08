@@ -122,9 +122,10 @@ export default function PhoneNumbersPanel() {
       <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">Phone Numbers</h3>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-5">
         The numbers you can call and text from. Each company texts only from its own numbers,
-        because each has its own carrier registration: surplus leads from D.I.G. Deeper&apos;s,
-        everyone else from Quick Cash&apos;s. Set each number&apos;s company below. A number left
-        &ldquo;Not set&rdquo; counts as D.I.G. Deeper only if it is (904) 595-9620. Within that, a
+        because each has its own carrier registration, and a lead texts from the numbers of the
+        company that runs its pipeline. Set each number&apos;s company below. A number left
+        &ldquo;Not set&rdquo; counts as the main company unless it is another company&apos;s published
+        line. Within that, a
         reply goes out from the number the contact already knows, and the default is used for a
         new lead.
       </p>
