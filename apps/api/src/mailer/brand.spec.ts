@@ -42,7 +42,7 @@ describe('brandConfig', () => {
     const svc: any = makeService(configured);
     const identity = svc.brandConfig(DIG_DEEPER_BRAND);
 
-    expect(identity.brand).toBe(DIG_DEEPER_BRAND);
+    expect(identity.brand.key).toBe(DIG_DEEPER_BRAND.key);
     expect(identity.domain).toBe('crm.digdeeperllc.com');
     expect(identity.dealsAddress).toBe('deals@digdeeperllc.com');
   });
@@ -54,7 +54,7 @@ describe('brandConfig', () => {
     const svc: any = makeService({ ...configured, MAILGUN_DIGDEEPER_DOMAIN: '' });
     const identity = svc.brandConfig(DIG_DEEPER_BRAND);
 
-    expect(identity.brand).toBe(QCHB_BRAND);
+    expect(identity.brand.key).toBe(QCHB_BRAND.key);
     expect(identity.domain).toBe('crm.quickcashhomebuyers.com');
     expect(identity.dealsAddress).toBe('deals@quickcashhomebuyers.com');
   });

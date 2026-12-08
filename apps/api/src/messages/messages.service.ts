@@ -8,7 +8,8 @@ import { LEAD_EMAILS_SELECT, knownEmails } from '../campaigns/campaign-recipient
 import { LeadsService } from '../leads/leads.service';
 import { SmsProvider, createSmsProvider } from './sms.provider';
 import { MailerService } from '../mailer/mailer.service';
-import { brandForLeadSource, businessNameForLead, signOffLines } from '../common/company.constants';
+import { Brand, DEFAULT_PERSONA_NAME, brandForLeadSource, businessNameForLead, signOffLines } from '../common/company.constants';
+import { BrandsService } from '../companies/brands.service';
 import { PushService } from '../push/push.service';
 import { ComplianceService } from './compliance.service';
 import { PhoneNumbersService } from '../phone-numbers/phone-numbers.service';
@@ -80,6 +81,8 @@ export class MessagesService {
     private optOut?: OptOutService,
     /** Recipient-local send hours. Optional only so specs can build the service bare. */
     private sendHours?: SendHoursService,
+    /** Which company a lead sends as. Optional only so specs can build the service bare. */
+    @Optional() private brands?: BrandsService,
   ) {
     this.smsProvider = createSmsProvider(this.config);
     this.twilioNumber = this.config.get<string>('TWILIO_PHONE_NUMBER') || '';
@@ -116,6 +119,7 @@ export class MessagesService {
       {
         sellerName: lead.sellerFirstName,
         propertyAddress: lead.propertyAddress,
+        personaName: (await this.brandFor(lead)).personaName,
         conversationHistory,
         purpose: context,
         knownData: {
@@ -224,7 +228,7 @@ export class MessagesService {
     // company, the site and the phone, so the claimant always has somebody
     // to come back to. Automated sends (no userId) are left alone: their
     // templates already carry the number and there is nobody to name.
-    const text = userId ? await this.signTextAsUser(body, lead.source, userId) : body;
+    const text = userId ? await this.signTextAsUser(body, lead, userId) : body;
 
     // Compliance footer (sender ID + opt-out). Twilio does not add either, so
     // it is attached here per Settings > Messaging Compliance: first message to
@@ -236,7 +240,7 @@ export class MessagesService {
       const compliance = await this.complianceService.get();
       // The sender name must be the company whose campaign the text goes out
       // under, which resolveForLead has just made the lead's own brand.
-      const brandKey = brandForLeadSource(lead.source).key;
+      const brandKey = (await this.brandFor(lead)).key;
       const footer = this.complianceService.buildFooter(compliance, brandKey);
       const attach = await this.complianceService.shouldAttachFooter(
         compliance,
@@ -452,13 +456,32 @@ export class MessagesService {
    * Returns the sent message body, or null if auto-response was skipped.
    */
 
+  /** The company a lead sends as, from the brands table (BrandsService). */
+  private brandFor(lead: { source?: string | null; organizationId?: string | null }): Promise<Brand> {
+    return this.brands ? this.brands.forLead(lead) : Promise.resolve(brandForLeadSource(lead.source));
+  }
+
+  /** The company name a message to this lead says. */
+  private businessName(
+    lead: { source?: string | null; organizationId?: string | null },
+    organizationName?: string | null,
+  ): Promise<string> {
+    return this.brands
+      ? this.brands.businessNameForLead(lead, organizationName)
+      : Promise.resolve(businessNameForLead(lead.source, organizationName));
+  }
+
   /**
    * Append the sending person's sign-off to a text on a brand that signs.
    * Returns the body untouched on any other brand or when the user cannot
    * be read, so a lookup hiccup never blocks a send.
    */
-  private async signTextAsUser(body: string, source: string | null, userId: string): Promise<string> {
-    const brand = brandForLeadSource(source);
+  private async signTextAsUser(
+    body: string,
+    lead: { source?: string | null; organizationId?: string | null },
+    userId: string,
+  ): Promise<string> {
+    const brand = await this.brandFor(lead);
     if (!brand.signOff) return body;
     const user = await this.prisma.user
       .findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } })
@@ -482,7 +505,7 @@ export class MessagesService {
     });
     if (!lead) return null;
 
-    const autoBusinessName = businessNameForLead(lead.source, (lead as any).organization?.name);
+    const autoBusinessName = await this.businessName(lead, (lead as any).organization?.name);
     const conversationHistory = lead.messages.map(
       (m) => `${m.direction}: ${m.body}`,
     );
@@ -695,6 +718,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
           sellerName: lead.sellerFirstName,
           propertyAddress: lead.propertyAddress,
           businessName: autoBusinessName,
+          personaName: (await this.brandFor(lead)).personaName,
           conversationHistory,
           purpose,
           knownData,
@@ -797,7 +821,8 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
     }
 
     // Fixed initial message — no AI. Asks for price and timeline upfront.
-    const messageBody = `Hi ${lead.sellerFirstName}, this is Dax. We just received your information about you looking to sell your house. How much are you asking for it? What are your timelines to sell?`;
+    const persona = (await this.brandFor(lead)).personaName || DEFAULT_PERSONA_NAME;
+    const messageBody = `Hi ${lead.sellerFirstName}, this is ${persona}. We just received your information about you looking to sell your house. How much are you asking for it? What are your timelines to sell?`;
 
     try {
       await this.sendMessage(leadId, messageBody, undefined, undefined, undefined, 'auto');
@@ -833,8 +858,8 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
   }): Promise<void> {
     if (!lead.sellerEmail || !lead.organizationId) return;
 
-    const brand = brandForLeadSource(lead.source);
-    const emailBody = `Hi ${lead.sellerFirstName},\n\nThis is Dax from ${brand.companyName}. We just received your information about selling your property at ${lead.propertyAddress}.\n\nWe'd love to learn more about your situation. How much are you asking for the property? And what's your ideal timeline to sell?\n\nLooking forward to hearing from you!`;
+    const brand = await this.brandFor(lead);
+    const emailBody = `Hi ${lead.sellerFirstName},\n\nThis is ${brand.personaName || DEFAULT_PERSONA_NAME} from ${brand.companyName}. We just received your information about selling your property at ${lead.propertyAddress}.\n\nWe'd love to learn more about your situation. How much are you asking for the property? And what's your ideal timeline to sell?\n\nLooking forward to hearing from you!`;
 
     const unsubscribeUrl = this.mailerService.buildUnsubscribeUrl(lead.id);
 
@@ -1296,7 +1321,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
           await this.smsProvider.sendSms(
             data.From,
             data.To,
-            `You have been unsubscribed from ${businessNameForLead(lead.source, (lead as any).organization?.name)}. You will not receive further messages.`,
+            `You have been unsubscribed from ${await this.businessName(lead, (lead as any).organization?.name)}. You will not receive further messages.`,
           );
         } catch (err) {
           this.logger.warn(`Could not send opt-out confirmation: ${err.message}`);
@@ -1504,7 +1529,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
         if (lead && !(await this.canAutoRespond(leadId))) {
           this.logger.log(`🌙 No after-hours ack for lead ${leadId}: auto-respond is not allowed`);
         } else if (lead) {
-          const businessName = businessNameForLead(lead.source, (lead as any).organization?.name);
+          const businessName = await this.businessName(lead, (lead as any).organization?.name);
           const ack = buildAfterHoursAck(lead.sellerFirstName, businessName);
           await this.sendMessage(leadId, ack, undefined, undefined, await this.replyToFor(leadId), 'ai');
           this.logger.log(`🌙 After-hours ack sent for lead ${leadId}`);
@@ -1733,7 +1758,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
   ): Promise<{ fromAddress: string; brandName: string; signOff: string[] | null } | null> {
     if (!userId) return null;
     const [lead, user] = await Promise.all([
-      this.prisma.lead.findUnique({ where: { id: leadId }, select: { source: true } }),
+      this.prisma.lead.findUnique({ where: { id: leadId }, select: { source: true, organizationId: true } }),
       this.prisma.user.findUnique({
         where: { id: userId },
         select: { email: true, firstName: true, lastName: true },
@@ -1741,7 +1766,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
     ]).catch(() => [null, null] as const);
     if (!lead || !user?.email) return null;
 
-    const brand = brandForLeadSource(lead.source);
+    const brand = await this.brandFor(lead);
     const { fromAddress, brandName } = this.mailerService.userSendIdentity(brand, user.email);
     // What gets appended to this person's emails and texts here, so the
     // composer can say so and nobody types a second signature.
@@ -1844,7 +1869,7 @@ You decide the right approach based on the conversation flow.${photoNudge}`.trim
         leadId: lead.id,
         inReplyToEmailId: params.inReplyToEmailId,
         sentByUserId: userId,
-        brand: brandForLeadSource(lead.source),
+        brand: await this.brandFor(lead),
       });
     } catch (err: any) {
       // Surface the real Mailgun reason (e.g. auth/region/domain) to the UI

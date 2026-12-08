@@ -229,11 +229,14 @@ Other pipelines and companies:
   created with `autoRespond=false`. Probate has AI messaging off, and drips
   enroll only the `primaryContact` lead, since one heir can own many properties.
 - Two companies share one login: Quick Cash Home Buyers and D.I.G. Deeper LLC.
-  Surplus leads send as D.I.G. Deeper, everything else as Quick Cash. The one
-  rule is `brandForLeadSource()` in `apps/api/src/common/company.constants.ts`.
-  Leads have no company column; the company comes from the lead's source via
-  `brand_modules`, and `checkSameCompany` refuses enrolling a lead in another
-  company's campaign.
+  Surplus leads send as D.I.G. Deeper, everything else as Quick Cash. Every
+  send asks `BrandsService` (`apps/api/src/companies/brands.service.ts`):
+  `forLead` reads the `brands` row of the company that runs the lead's
+  pipeline (`brand_modules`). Never hard-code a company name, phone, website,
+  email domain or the AI name "Dax" in anything a seller sees; read the
+  brand. An empty brands column falls back to the old Railway variable or
+  constant (`legacyFor`). Leads have no company column, and
+  `checkSameCompany` refuses enrolling a lead in another company's campaign.
 
 ## Before opening a PR
 

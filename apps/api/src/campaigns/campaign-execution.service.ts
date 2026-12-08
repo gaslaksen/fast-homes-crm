@@ -3,6 +3,7 @@ import {
   Logger,
   OnModuleInit,
   Inject,
+  Optional,
   forwardRef,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -20,6 +21,7 @@ import {
   parseMailgunRetryAfter,
 } from '../mailer/mailer.service';
 import { brandForLeadSource, businessNameForLead } from '../common/company.constants';
+import { BrandsService } from '../companies/brands.service';
 import { splitOwnerName } from '../foreclosures/foreclosure-scoring.util';
 import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
 import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
@@ -138,6 +140,8 @@ export class CampaignExecutionService implements OnModuleInit {
      * the suite runs); the module is global, so Nest always injects it.
      */
     private sendHours?: SendHoursService,
+    /** Which company a lead sends as. Optional only so specs can build the service bare. */
+    @Optional() private brands?: BrandsService,
   ) {}
 
   /**
@@ -326,9 +330,10 @@ export class CampaignExecutionService implements OnModuleInit {
       renderedBody = wording.skip;
       outcome = { kind: 'SKIPPED', reason: 'no relative version of this step' };
     } else {
-      renderedBody = this.renderTemplate(wording.body, lead, org, recipient);
+      const businessName = this.brands ? await this.brands.businessNameForLead(lead, org?.name) : undefined;
+      renderedBody = this.renderTemplate(wording.body, lead, org, recipient, businessName);
       const renderedSubject = wording.subject
-        ? this.renderTemplate(wording.subject, lead, org, recipient)
+        ? this.renderTemplate(wording.subject, lead, org, recipient, businessName)
         : undefined;
 
       // Run the channel-specific send. This returns a StepOutcome and does NOT
@@ -810,11 +815,8 @@ export class CampaignExecutionService implements OnModuleInit {
       if (!orgId) {
         return { kind: 'SKIPPED', reason: `lead ${lead.id} has no organizationId` };
       }
-      const brand = brandForLeadSource(lead.source);
-      const dealsFrom =
-        brand.key === 'digdeeper'
-          ? this.config.get<string>('EMAIL_DIGDEEPER_FROM') || 'deals@digdeeperllc.com'
-          : this.config.get<string>('EMAIL_DEALS_FROM') || 'deals@quickcashhomebuyers.com';
+      const brand = this.brands ? await this.brands.forLead(lead) : brandForLeadSource(lead.source);
+      const dealsFrom = brand.email?.fromAddress || 'the company address';
 
       // Daily then hourly ceilings, across ALL outbound email rather than just
       // this campaign or this sender, because Mailgun's limits are per domain
@@ -946,6 +948,8 @@ export class CampaignExecutionService implements OnModuleInit {
     lead: LeadForTemplate,
     org?: { name: string } | null,
     recipient?: TemplateRecipient | null,
+    /** The company name from BrandsService. Omitted falls back to the old rule. */
+    businessName?: string,
   ): string {
     const offerAmount = lead.askingPrice
       ? `$${Math.round(lead.askingPrice).toLocaleString()}`
@@ -953,11 +957,9 @@ export class CampaignExecutionService implements OnModuleInit {
     const arvEstimate = lead.arv
       ? `$${Math.round(lead.arv).toLocaleString()}`
       : '';
-    const companyName = businessNameForLead(
-      lead.source,
-      org?.name,
-      this.config.get<string>('EMAIL_FROM_NAME') || 'Quick Cash Home Buyers',
-    );
+    const companyName =
+      businessName ||
+      businessNameForLead(lead.source, org?.name, this.config.get<string>('EMAIL_FROM_NAME') || 'Quick Cash Home Buyers');
 
     const claimantName = [lead.sellerFirstName, lead.sellerLastName].filter(Boolean).join(' ');
     const to = recipient

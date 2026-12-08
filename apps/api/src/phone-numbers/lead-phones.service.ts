@@ -2,7 +2,7 @@ import { Injectable, Logger, BadRequestException, NotFoundException } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { SURPLUS_PERSON_ROLE_LABEL } from '@fast-homes/shared';
 import { numberBrandKey, numberKey, toE164, prettyNumber } from './phone-numbers.service';
-import { BRANDS, Brand, DIG_DEEPER_BRAND, brandForLeadSource } from '../common/company.constants';
+import { BRANDS, Brand, DIG_DEEPER_BRAND, QCHB_BRAND, brandForLeadSource } from '../common/company.constants';
 import { claimantContacts, contactStampPatch } from '../surplus/surplus-contact-stamp.util';
 
 /**
@@ -569,7 +569,9 @@ export class LeadPhonesService {
     } catch (err: any) {
       this.logger.warn(`Company lookup for ${dialled} failed, using the published-number rule: ${err?.message || err}`);
     }
-    return BRANDS[numberBrandKey({ number: dialled, brandKey })];
+    const key = numberBrandKey({ number: dialled, brandKey });
+    // A customer's company is not in the built-in list; only its key is read.
+    return BRANDS[key] || ({ key } as Brand);
   }
 
   /**
@@ -577,13 +579,17 @@ export class LeadPhonesService {
    * to leads not marked Dead when `liveOnly`.
    */
   private async matchByPhone(ten: string, brand: Brand | undefined, liveOnly: boolean): Promise<LeadPhoneMatch | null> {
-    // Mirrors brandForLeadSource: surplus leads are D.I.G. Deeper, the rest Quick Cash.
+    // Your two companies split the leads by pipeline: surplus is D.I.G.
+    // Deeper, the rest Quick Cash. Any other company (a customer's own copy)
+    // runs every pipeline on its numbers, so nothing narrows.
     const inBrand = {
       ...(!brand
         ? {}
         : brand.key === DIG_DEEPER_BRAND.key
           ? { source: 'SURPLUS' }
-          : { source: { not: 'SURPLUS' } }),
+          : brand.key === QCHB_BRAND.key
+            ? { source: { not: 'SURPLUS' } }
+            : {}),
       ...(liveOnly ? { status: { not: DEAD } } : {}),
     };
 
@@ -605,7 +611,9 @@ export class LeadPhonesService {
     // edited by hand used to keep whatever was typed, and those leads rang in
     // as an unknown caller.
     const loose = (await this.primaryRowsByDigits(ten)).find(
-      (r) => (!brand || brandForLeadSource(r.source).key === brand.key) && (!liveOnly || r.status !== DEAD),
+      (r) =>
+        (!brand || ![DIG_DEEPER_BRAND.key, QCHB_BRAND.key].includes(brand.key) || brandForLeadSource(r.source).key === brand.key) &&
+        (!liveOnly || r.status !== DEAD),
     );
     if (loose) return { leadId: loose.id, isPrimary: true };
 
@@ -624,7 +632,7 @@ export class LeadPhonesService {
     if (alternate) return { leadId: alternate.id, isPrimary: false };
 
     // Heirs and associates only ever sit on surplus claims.
-    if (brand && brand.key !== DIG_DEEPER_BRAND.key) return null;
+    if (brand && brand.key === QCHB_BRAND.key) return null;
 
     // A surplus heir or associate calling back from a letter. Their numbers
     // live on their own row, indexed, and the letter's whole purpose is this

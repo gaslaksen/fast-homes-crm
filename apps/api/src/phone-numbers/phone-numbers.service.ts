@@ -1,7 +1,8 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { BRANDS, Brand, BrandKey, brandForLeadSource, brandForNumber } from '../common/company.constants';
+import { Brand, BrandKey, brandForLeadSource, brandForNumber } from '../common/company.constants';
+import { BrandsService } from '../companies/brands.service';
 
 export interface SendingNumber {
   id: string;
@@ -27,7 +28,11 @@ export interface SendingNumber {
  * is matched against first.
  */
 export function numberBrandKey(n: { number: string; brandKey?: string | null }): BrandKey {
-  if (n.brandKey && n.brandKey in BRANDS) return n.brandKey as BrandKey;
+  // Any company it is assigned to, a customer's included. An unassigned
+  // number keeps the published-number rule, so a Quick Cash line is never
+  // offered for a surplus lead under the wrong carrier registration. A
+  // customer's own copy assigns its numbers to its company in Settings.
+  if (n.brandKey) return n.brandKey as BrandKey;
   return brandForNumber(n.number).key;
 }
 
@@ -69,6 +74,8 @@ export class PhoneNumbersService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    /** Which company a lead sends as. Optional only so specs can build the service bare. */
+    @Optional() private brands?: BrandsService,
   ) {}
 
   /**
@@ -208,22 +215,22 @@ export class PhoneNumbersService {
    * offers a number the send would refuse.
    */
   async smsNumbersForLead(leadId: string): Promise<{ brand: Brand; numbers: SendingNumber[] }> {
-    const [source, list] = await Promise.all([
+    const [lead, list] = await Promise.all([
       this.leadSource(leadId),
       this.list({ channel: 'sms' }),
     ]);
-    const brand = brandForLeadSource(source);
+    const brand = this.brands ? await this.brands.forLead(lead) : brandForLeadSource(lead.source);
     return { brand, numbers: list.filter((n) => numberBrandKey(n) === brand.key) };
   }
 
   /** Never throws, like list(): a failed lookup reads as a Quick Cash lead. */
-  private async leadSource(leadId: string): Promise<string | null> {
+  private async leadSource(leadId: string): Promise<{ source: string | null; organizationId: string | null }> {
     try {
-      const lead = await this.prisma.lead.findUnique({ where: { id: leadId }, select: { source: true } });
-      return lead?.source ?? null;
+      const lead = await this.prisma.lead.findUnique({ where: { id: leadId }, select: { source: true, organizationId: true } });
+      return { source: lead?.source ?? null, organizationId: lead?.organizationId ?? null };
     } catch (err: any) {
       this.logger.error(`Lead source lookup for ${leadId} failed: ${err.message}`);
-      return null;
+      return { source: null, organizationId: null };
     }
   }
 

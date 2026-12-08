@@ -1,3 +1,4 @@
+import { DEFAULT_PERSONA_NAME, withPersona } from '../common/company.constants';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
@@ -439,6 +440,8 @@ Return ONLY valid JSON, no other text.`;
       sellerName: string;
       propertyAddress: string;
       businessName?: string;
+      /** The company's AI name (BrandsService). Omitted is Dax. */
+      personaName?: string;
       conversationHistory?: string[];
       purpose?: string;
       knownData?: {
@@ -471,7 +474,8 @@ Return ONLY valid JSON, no other text.`;
     const history = fullHistory.length > 0
       ? historyPrefix + trimmedHistory.join('\n')
       : 'No previous messages';
-    const purpose = context.purpose || 'Continue the conversation naturally. Respond to what the seller said, and if appropriate, explore any missing CAMP info in a conversational way.';
+    const persona = context.personaName;
+    const purpose = withPersona(context.purpose || '', persona) || 'Continue the conversation naturally. Respond to what the seller said, and if appropriate, explore any missing CAMP info in a conversational way.';
 
     // Determine which system prompt to use
     let systemMessage: string;
@@ -507,6 +511,11 @@ Always respond with valid JSON only.`;
     } else {
       systemMessage = 'You write casual, human-sounding text messages for real estate. Text like a real person, not a chatbot. Always respond with valid JSON only.';
     }
+    // The company's AI name in our own wording; the examples show "Dax".
+    systemMessage = withPersona(systemMessage, persona);
+    fewShotMessages = fewShotMessages.map((m: any) =>
+      typeof m?.content === 'string' ? { ...m, content: withPersona(m.content, persona) } : m,
+    );
 
     // Build known data block for the prompt
     const knownData = context.knownData;
@@ -838,7 +847,7 @@ You decide the right approach based on the conversation flow.`.trim();
     // If there's no conversation yet, send fixed intro
     if (!hasConversation) {
       return {
-        message: `Hi ${name}, this is Dax. We just received your information about you looking to sell your house. How much are you asking for it? What are your timelines to sell?`,
+        message: `Hi ${name}, this is ${(context as any).personaName || DEFAULT_PERSONA_NAME}. We just received your information about you looking to sell your house. How much are you asking for it? What are your timelines to sell?`,
       };
     }
 

@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { DigestBrief, DigestUrgency } from './digest.types';
-import { COMPANY_NAME, COMPANY_PHONE } from '../common/company.constants';
 
 /**
  * Turns an assembled DigestBrief into email HTML plus a plain-text fallback.
@@ -375,9 +374,6 @@ export class DigestRenderService {
     </div>
     <div style="font-size:13px;padding-top:8px;">
       <a href="${this.esc(b.appUrl)}/surplus-funds" style="color:${TEAL};font-weight:600;text-decoration:none;">Open the surplus board</a>
-    </div>
-    <div style="font-size:12px;color:${FAINT};padding-top:12px;line-height:1.5;">
-      ${COMPANY_NAME} &middot; ${COMPANY_PHONE} &middot; Charlotte, NC
     </div>
   </td></tr>
 

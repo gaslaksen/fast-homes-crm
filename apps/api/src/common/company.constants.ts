@@ -33,7 +33,11 @@ export const COMPANY_WEBSITE_URL = 'https://www.quickcashhomebuyers.com';
  * This describes the brand as a seller sees it. How a brand actually sends
  * (Mailgun domain, deals address) is config and lives in MailerService.
  */
-export type BrandKey = 'qchb' | 'digdeeper';
+/**
+ * Your two companies' keys. A customer's company has its own key, so code
+ * that compares keys must treat any other string as an ordinary company.
+ */
+export type BrandKey = 'qchb' | 'digdeeper' | (string & {});
 
 export interface Brand {
   key: BrandKey;
@@ -57,6 +61,31 @@ export interface Brand {
    * and there is no person to name.
    */
   signOff?: boolean;
+  /**
+   * How the company sends email: the verified Mailgun domain and the address
+   * automated mail comes from. Filled by BrandsService from the brands row,
+   * else the Railway variables used before. No domain means "not live yet".
+   */
+  email?: { domain: string | null; fromAddress: string | null; fromName: string };
+  /** The state filing (Sunbiz) and the one-pager, for the credibility packet. */
+  filingUrl?: string | null;
+  onePagerUrl?: string | null;
+  /** The name the AI texts as. "Dax" unless the company set another. */
+  personaName?: string;
+}
+
+/** The AI's name when a company has not set one. */
+export const DEFAULT_PERSONA_NAME = 'Dax';
+
+/**
+ * Our own wording (system prompts, few-shot examples, first texts, the
+ * fallbacks) with the company's AI name in place of Dax. Never applied to
+ * the conversation itself, which says what was actually sent.
+ */
+export function withPersona(text: string, persona?: string | null): string {
+  const p = (persona || '').trim();
+  if (!text || !p || p === DEFAULT_PERSONA_NAME) return text;
+  return text.replace(/\bDax\b/g, p);
 }
 
 export const QCHB_BRAND: Brand = {

@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import Mailgun from 'mailgun.js';
 import FormData from 'form-data';
 import * as crypto from 'crypto';
-import { Brand, DEFAULT_BRAND, signOffLines } from '../common/company.constants';
+import { Brand, DEFAULT_BRAND, DIG_DEEPER_BRAND, signOffLines } from '../common/company.constants';
+import { brandFromRow } from '../companies/brands.service';
 
 /**
  * All outbound email flows through Mailgun on a verified sending subdomain
@@ -15,7 +16,7 @@ import { Brand, DEFAULT_BRAND, signOffLines } from '../common/company.constants'
  * which POSTs them to the inbound webhook.
  *
  * There is more than one brand. Which one a lead gets is decided by
- * brandForLeadSource() in company.constants, and the brand then picks the
+ * BrandsService.forLead() from the brands table, and the brand then picks the
  * sending domain, the From identity and the signature together. Anything with
  * no lead behind it (password resets, the daily brief, partner deal packages)
  * stays on the default brand. Each brand needs its own verified domain and its
@@ -117,32 +118,30 @@ export class MailerService {
    * default-brand email until it is. The returned `brand` is the one actually
    * used, so the signature can never disagree with the From address.
    */
-  private brandConfig(brand: Brand = DEFAULT_BRAND): {
+  private brandConfig(brand?: Brand): {
     brand: Brand;
     domain: string;
     dealsAddress: string;
     dealsName: string;
   } {
-    if (brand.key === 'digdeeper') {
-      const domain = (this.config.get<string>('MAILGUN_DIGDEEPER_DOMAIN') || '').trim();
-      if (!domain) {
-        this.logger.warn(
-          `MAILGUN_DIGDEEPER_DOMAIN not set, sending as ${DEFAULT_BRAND.companyName} instead of ${brand.companyName}`,
-        );
-        return this.brandConfig(DEFAULT_BRAND);
-      }
-      return {
-        brand,
-        domain,
-        dealsAddress: this.config.get<string>('EMAIL_DIGDEEPER_FROM') || 'deals@digdeeperllc.com',
-        dealsName: this.config.get<string>('EMAIL_DIGDEEPER_FROM_NAME') || brand.companyName,
-      };
+    // A brand from BrandsService carries its email setup. A bare constant
+    // (old callers, tests) gets the same fallbacks filled here.
+    const b = brand?.email ? brand : brandFromRow({ key: (brand || DEFAULT_BRAND).key, legalName: (brand || DEFAULT_BRAND).companyName }, (k) => this.config.get<string>(k));
+    const domain = b.email?.domain || '';
+    // D.I.G. Deeper before its Mailgun domain was verified sent as Quick
+    // Cash, rather than through another company's domain. Kept for that one
+    // company. Any other company with no domain sends nothing under somebody
+    // else's name: Mailgun refuses the send and the error says why.
+    if (!domain && b.key === DIG_DEEPER_BRAND.key) {
+      this.logger.warn(`No email domain for ${b.companyName}, sending as ${DEFAULT_BRAND.companyName} instead`);
+      return this.brandConfig(DEFAULT_BRAND);
     }
+    if (!domain) this.logger.error(`No email domain set for ${b.companyName}. Set one in Settings > Companies.`);
     return {
-      brand: DEFAULT_BRAND,
-      domain: this.config.get<string>('MAILGUN_DOMAIN') || 'crm.quickcashhomebuyers.com',
-      dealsAddress: this.config.get<string>('EMAIL_DEALS_FROM') || 'deals@quickcashhomebuyers.com',
-      dealsName: this.config.get<string>('EMAIL_DEALS_FROM_NAME') || DEFAULT_BRAND.companyName,
+      brand: b,
+      domain,
+      dealsAddress: b.email?.fromAddress || (domain ? `deals@${domain}` : ''),
+      dealsName: b.email?.fromName || b.companyName,
     };
   }
 
@@ -341,8 +340,14 @@ export class MailerService {
     userEmail: string,
   ): { fromAddress: string; replyTo: string; brandName: string } {
     const identity = this.brandConfig(brand);
-    const ownBrand = identity.brand.key === DEFAULT_BRAND.key;
     const localPart = (userEmail.split('@')[0] || '').trim().toLowerCase();
+    const userDomain = (userEmail.split('@')[1] || '').trim().toLowerCase();
+    // The user's own mailbox is used as is on Quick Cash (the team's own
+    // company, whatever domain their login is on) and on any company whose
+    // email lives on the same domain as the login.
+    const ownBrand =
+      identity.brand.key === DEFAULT_BRAND.key ||
+      (!!userDomain && userDomain === (identity.dealsAddress.split('@')[1] || '').toLowerCase());
     let fromAddress: string;
     let replyLocalPart: string;
     if (ownBrand) {
