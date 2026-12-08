@@ -113,6 +113,19 @@ function TeamPageInner() {
     }
   };
 
+  // Removal deactivates: they can no longer sign in (within half a minute
+  // for anyone already signed in), and their notes and calls keep their
+  // name. Inviting the same email again brings them back.
+  const handleRemove = async (userId: string, name: string) => {
+    if (!window.confirm(`Remove ${name} from the team? They will be signed out and cannot sign in. Their history stays. You can invite them again later.`)) return;
+    try {
+      await authAPI.removeUser(userId);
+      setMembers(prev => prev.filter(m => m.id !== userId));
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to remove');
+    }
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwError(''); setPwSuccess('');
@@ -257,6 +270,14 @@ function TeamPageInner() {
                             className="text-xs text-gray-400 dark:text-gray-500 hover:text-blue-600 transition-colors"
                           >
                             Reset password
+                          </button>
+                        )}
+                        {isAdmin && m.id !== currentUser?.id && (
+                          <button
+                            onClick={() => handleRemove(m.id, `${m.firstName} ${m.lastName || ''}`.trim())}
+                            className="text-xs text-gray-400 dark:text-gray-500 hover:text-red-600 transition-colors"
+                          >
+                            Remove
                           </button>
                         )}
                         {canEdit && (

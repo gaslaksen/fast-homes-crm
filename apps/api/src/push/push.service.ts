@@ -128,9 +128,16 @@ export class PushService {
     organizationId?: string | null;
     assignedToUserId?: string | null;
   }): Promise<string[]> {
-    if (lead.assignedToUserId) return [lead.assignedToUserId];
+    // A lead assigned to somebody since removed goes to the whole team.
+    if (lead.assignedToUserId) {
+      const owner = await this.prisma.user.findFirst({
+        where: { id: lead.assignedToUserId, deactivatedAt: null },
+        select: { id: true },
+      });
+      if (owner) return [owner.id];
+    }
     const users = await this.prisma.user.findMany({
-      where: { organizationId: lead.organizationId ?? null },
+      where: { organizationId: lead.organizationId ?? null, deactivatedAt: null },
       select: { id: true },
       take: 100,
     });

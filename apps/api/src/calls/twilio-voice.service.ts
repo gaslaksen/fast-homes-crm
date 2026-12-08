@@ -874,7 +874,8 @@ export class TwilioVoiceService {
       return override.split(',').map((s) => s.trim()).filter(Boolean);
     }
     // Default: ring all users (single-tenant). Capped as a safety bound.
-    const users = await this.prisma.user.findMany({ select: { id: true }, take: 20 });
+    // Nobody removed from the team: their browser dialer must not ring.
+    const users = await this.prisma.user.findMany({ where: { deactivatedAt: null }, select: { id: true }, take: 20 });
     return users.map((u) => u.id);
   }
 

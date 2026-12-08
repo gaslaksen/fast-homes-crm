@@ -131,6 +131,11 @@ model User {
   organization   Organization? @relation(fields: [organizationId], references: [id])
   passwordResetToken   String?   @unique
   passwordResetExpires DateTime?
+  /// Set when an admin removes the person from the team. They cannot sign
+  /// in, and any token they hold stops working within 30 seconds (the auth
+  /// guard re-reads the user). Their notes, calls and history keep their
+  /// name. Inviting the same email again clears it.
+  deactivatedAt        DateTime?
   /// Opt-out for the Dealcore Daily Brief. Flip to false to drop one person
   /// off the 7am send without a deploy.
   digestEnabled  Boolean  @default(true)
