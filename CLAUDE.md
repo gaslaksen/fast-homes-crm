@@ -105,6 +105,12 @@ auto-responding, so the two systems do not both message the lead.
 - **`next build` lints, and an ESLint error fails the Vercel deploy.** Run
   `npx next lint` from `apps/web` before any web PR. Escape apostrophes and
   quotes in JSX text (`&apos;`, `&ldquo;`, `&rdquo;`). Existing warnings are fine.
+- **Removed teammates are `users.deactivatedAt`, not deleted.** Anything that
+  lists teammates to ring, email, push or count must filter
+  `deactivatedAt: null`. Name lookups for history keep them. The auth guard
+  re-reads the user every 30 seconds, so do not trust role or account from
+  the token alone. Everyone works as an admin (owner, 2026-12-08): do not add
+  role restrictions.
 - **Every new Nest provider needs its own `@Injectable()`**, subclasses
   included (for example a county adapter extending `RealTdmAdapter`). Without
   it the API crash-loops on boot. Jest and `tsc` do not catch this.

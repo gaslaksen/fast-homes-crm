@@ -21,67 +21,72 @@ function contextFor(req: any, meta: Record<string, boolean> = {}) {
   } as any;
 }
 
-function guard() {
+function guard(prisma?: any) {
   const config: any = { get: (key: string) => (key === 'JWT_SECRET' ? SECRET : undefined) };
-  return new JwtAuthGuard(new Reflector(), config);
+  return new JwtAuthGuard(new Reflector(), config, prisma);
+}
+
+/** A database with one user in it, standing as given. */
+function dbWith(row: any) {
+  return { user: { findUnique: jest.fn(async () => row) } };
 }
 
 const member = { userId: 'u1', email: 'geoff@example.com', role: 'ADMIN', organizationId: 'org1' };
 
 describe('JwtAuthGuard', () => {
-  it('lets a public route through with no token', () => {
-    expect(guard().canActivate(contextFor({ headers: {} }, { [IS_PUBLIC_KEY]: true }))).toBe(true);
+  it('lets a public route through with no token', async () => {
+    expect(await guard().canActivate(contextFor({ headers: {} }, { [IS_PUBLIC_KEY]: true }))).toBe(true);
   });
 
-  it('rejects a request with no token', () => {
-    expect(() => guard().canActivate(contextFor({ headers: {} }))).toThrow(UnauthorizedException);
+  it('rejects a request with no token', async () => {
+    await expect(guard().canActivate(contextFor({ headers: {} }))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects "Bearer null", which the API used to run with no org filter', () => {
+  it('rejects "Bearer null", which the API used to run with no org filter', async () => {
     const req = { headers: { authorization: 'Bearer null' } };
-    expect(() => guard().canActivate(contextFor(req))).toThrow(UnauthorizedException);
+    await expect(guard().canActivate(contextFor(req))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects a token signed with another secret, the hand-made token case', () => {
+  it('rejects a token signed with another secret, the hand-made token case', async () => {
     const req = { headers: { authorization: `Bearer ${sign(member, {}, 'someone-else')}` } };
-    expect(() => guard().canActivate(contextFor(req))).toThrow(UnauthorizedException);
+    await expect(guard().canActivate(contextFor(req))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects an unsigned token', () => {
+  it('rejects an unsigned token', async () => {
     const forged = jwt.sign(member, '', { algorithm: 'none' } as any);
     const req = { headers: { authorization: `Bearer ${forged}` } };
-    expect(() => guard().canActivate(contextFor(req))).toThrow(UnauthorizedException);
+    await expect(guard().canActivate(contextFor(req))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects an expired token', () => {
+  it('rejects an expired token', async () => {
     const req = { headers: { authorization: `Bearer ${sign(member, { expiresIn: -10 })}` } };
-    expect(() => guard().canActivate(contextFor(req))).toThrow(UnauthorizedException);
+    await expect(guard().canActivate(contextFor(req))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('accepts a valid token and puts the caller on req.user', () => {
+  it('accepts a valid token and puts the caller on req.user', async () => {
     const req: any = { headers: { authorization: `Bearer ${sign(member)}` } };
-    expect(guard().canActivate(contextFor(req))).toBe(true);
+    expect(await guard().canActivate(contextFor(req))).toBe(true);
     expect(req.user).toMatchObject(member);
   });
 
-  it('refuses a token with no organization, except where the route allows it', () => {
+  it('refuses a token with no organization, except where the route allows it', async () => {
     const orgless = { userId: 'u2', email: 'x@example.com', role: 'AGENT', organizationId: null };
     const req = { headers: { authorization: `Bearer ${sign(orgless)}` } };
-    expect(() => guard().canActivate(contextFor(req))).toThrow(ForbiddenException);
-    expect(guard().canActivate(contextFor({ ...req }, { [ORG_OPTIONAL_KEY]: true }))).toBe(true);
+    await expect(guard().canActivate(contextFor(req))).rejects.toThrow(ForbiddenException);
+    expect(await guard().canActivate(contextFor({ ...req }, { [ORG_OPTIONAL_KEY]: true }))).toBe(true);
   });
 });
 
 describe('tokenFromRequest', () => {
-  it('reads the Authorization header', () => {
+  it('reads the Authorization header', async () => {
     expect(tokenFromRequest({ method: 'POST', headers: { authorization: 'Bearer abc' } })).toBe('abc');
   });
 
-  it('reads ?token= on a GET, for the recording player and the curation stream', () => {
+  it('reads ?token= on a GET, for the recording player and the curation stream', async () => {
     expect(tokenFromRequest({ method: 'GET', headers: {}, query: { token: 'abc' } })).toBe('abc');
   });
 
-  it('ignores ?token= on anything but a GET', () => {
+  it('ignores ?token= on anything but a GET', async () => {
     expect(tokenFromRequest({ method: 'POST', headers: {}, query: { token: 'abc' } })).toBeNull();
   });
 });

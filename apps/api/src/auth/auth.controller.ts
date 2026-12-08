@@ -111,7 +111,7 @@ export class AuthController {
   ) {
     const decoded = this.getUser(authHeader);
     if (decoded.role !== 'ADMIN') throw new ForbiddenException('Admin only');
-    return this.authService.resetPassword(userId, body.newPassword);
+    return this.authService.resetPassword(decoded.organizationId, userId, body.newPassword);
   }
 
   @Patch('team/:userId')
@@ -146,9 +146,6 @@ export class AuthController {
   ) {
     const decoded = this.getUser(authHeader);
     if (decoded.role !== 'ADMIN') throw new ForbiddenException('Admin only');
-    if (decoded.userId === userId) throw new ForbiddenException('Cannot remove yourself');
-    // Just nullify org membership (don't delete the user record)
-    const { PrismaService } = require('../prisma/prisma.service');
-    return { success: true }; // handled in service below
+    return this.authService.removeUser(decoded.organizationId, decoded.userId, userId);
   }
 }

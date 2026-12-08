@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
@@ -51,6 +51,8 @@ export class AuthService {
 
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) throw new Error('Invalid credentials');
+    // Said only after the password matched, so it reveals nothing to a guesser.
+    if (user.deactivatedAt) throw new Error('This account was removed from the team. Ask an admin to invite you again.');
 
     return { token: this.signToken(user), user: this.userShape(user) };
   }
@@ -81,10 +83,27 @@ export class AuthService {
     const org = await this.prisma.organization.findUnique({ where: { id: data.organizationId } });
     if (!org) throw new Error('Organization not found');
 
-    const memberCount = await this.prisma.user.count({ where: { organizationId: data.organizationId } });
+    // Removed people do not count against the plan.
+    const memberCount = await this.prisma.user.count({ where: { organizationId: data.organizationId, deactivatedAt: null } });
     if (memberCount >= org.maxUsers) throw new Error(`Plan limit reached (${org.maxUsers} users). Upgrade to add more.`);
 
     const existing = await this.prisma.user.findUnique({ where: { email: data.email.toLowerCase().trim() } });
+    // Somebody removed from this team, invited back: the same person, so the
+    // same row, keeping their history, with the new password and role.
+    if (existing && existing.deactivatedAt && existing.organizationId === data.organizationId) {
+      const back = await this.prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          deactivatedAt: null,
+          password: await bcrypt.hash(data.tempPassword, 10),
+          firstName: data.firstName || existing.firstName,
+          lastName: data.lastName || existing.lastName,
+          role: data.role || existing.role,
+        },
+        include: { organization: true },
+      });
+      return { user: this.userShape(back) };
+    }
     if (existing) throw new Error('Email already registered');
 
     // A new teammate sees every company in the account, the same as everyone
@@ -114,7 +133,7 @@ export class AuthService {
   // ── List users in the same org ───────────────────────────────────────────
   async getOrgUsers(organizationId: string) {
     return this.prisma.user.findMany({
-      where: { organizationId },
+      where: { organizationId, deactivatedAt: null },
       select: {
         id: true, email: true, firstName: true, lastName: true,
         role: true, phone: true, title: true, avatarUrl: true, createdAt: true,
@@ -163,7 +182,34 @@ export class AuthService {
   }
 
   // ── Admin: reset a user's password ──────────────────────────────────────
-  async resetPassword(userId: string, newPassword: string) {
+  /**
+   * Remove a teammate: they cannot sign in, and the auth guard refuses their
+   * token within 30 seconds. Their notes, calls and history keep their name.
+   * Inviting the same email again brings them back. It used to report
+   * success and change nothing.
+   */
+  async removeUser(organizationId: string | null | undefined, actorId: string, userId: string) {
+    if (actorId === userId) throw new ForbiddenException('You cannot remove yourself.');
+    const target = await this.prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true, deactivatedAt: true } });
+    if (!organizationId || !target || target.organizationId !== organizationId) {
+      throw new NotFoundException('User not found');
+    }
+    if (!target.deactivatedAt) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { deactivatedAt: new Date(), passwordResetToken: null, passwordResetExpires: null },
+      });
+    }
+    return { success: true };
+  }
+
+  async resetPassword(organizationId: string | null | undefined, userId: string, newPassword: string) {
+    // Only a teammate in the admin's own account. This was unchecked, so an
+    // admin could reset anyone's password, in any account.
+    const target = await this.prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
+    if (!organizationId || !target || target.organizationId !== organizationId) {
+      throw new NotFoundException('User not found');
+    }
     const hashed = await bcrypt.hash(newPassword, 10);
     await this.prisma.user.update({ where: { id: userId }, data: { password: hashed } });
     return { success: true };
@@ -174,8 +220,9 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },
     });
-    // Always return success to prevent user enumeration
-    if (!user) return { success: true };
+    // Always return success to prevent user enumeration. A removed person
+    // gets no reset link: a new password would not let them in anyway.
+    if (!user || user.deactivatedAt) return { success: true };
 
     const token = crypto.randomBytes(32).toString('hex');
     const expires = new Date(Date.now() + 3600000); // 1 hour

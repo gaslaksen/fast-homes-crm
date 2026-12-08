@@ -97,7 +97,7 @@ export class DigestCronService implements OnModuleInit {
       // Everyone in an org, gated only by the opt-out flag. Filtering on role
       // here would silently drop a teammate whose role happens to be VIEWER,
       // and a missing recipient is invisible until someone complains.
-      where: { digestEnabled: true, organizationId: { not: null } },
+      where: { digestEnabled: true, organizationId: { not: null }, deactivatedAt: null },
       select: { id: true, email: true, firstName: true, organizationId: true },
     });
 

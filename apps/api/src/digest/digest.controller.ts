@@ -76,7 +76,7 @@ export class DigestController {
   async recipients(@Headers('authorization') authHeader?: string) {
     const user = await this.loadUser(authHeader);
     const rows = await this.prisma.user.findMany({
-      where: { organizationId: user.organizationId, digestEnabled: true },
+      where: { organizationId: user.organizationId, digestEnabled: true, deactivatedAt: null },
       select: { email: true, firstName: true, lastName: true, role: true },
       orderBy: { firstName: 'asc' },
     });
