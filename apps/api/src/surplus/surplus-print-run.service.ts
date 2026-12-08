@@ -1,3 +1,4 @@
+import { caseOutreach } from './surplus-outreach-gate.util';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SURPLUS_CLAIMANT_LETTER_ROTATION, SURPLUS_TEMPLATE_KIND_LABEL, SurplusTemplateKind } from '@fast-homes/shared';
@@ -163,6 +164,10 @@ export function claimantLetterKind(letterNumber: number): SurplusTemplateKind {
 export function envelopesFor(row: any, now = new Date()): PlannedEnvelope[] {
   const out: PlannedEnvelope[] = [];
   if (!row || row.heldAt) return out;
+  // The outreach rules about the case: a claim on file, the clock (with the
+  // owner's day-50 letter exception for A and B), closed, Dead. The person
+  // rules (dead, opted out) are the filters below.
+  if (!caseOutreach(row, { channel: 'letter', now }).ok) return out;
   const num = (v: any) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
   const caseFacts = {
     rating: row.reviewRating ? String(row.reviewRating).toUpperCase() : null,

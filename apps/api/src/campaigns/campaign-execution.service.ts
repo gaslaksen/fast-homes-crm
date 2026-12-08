@@ -22,6 +22,7 @@ import {
 import { brandForLeadSource, businessNameForLead } from '../common/company.constants';
 import { splitOwnerName } from '../foreclosures/foreclosure-scoring.util';
 import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
+import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
 import { stepWordingFor } from './campaign-wording.util';
 import { SendRefusedError } from '../messages/send-guard';
 import {
@@ -86,7 +87,10 @@ type StepOutcome =
   // enabled, opted out at the carrier, a flagged number). Every later step
   // would fail the same way, so the enrollment pauses at once with one
   // FAILED log row, instead of 15 attempts and a FAILED text for each.
-  | { kind: 'STOPPED'; reason: string };
+  | { kind: 'STOPPED'; reason: string }
+  // The surplus outreach rules end this enrollment (past a year, closed, the
+  // claimant dead, an opt-out). Paused with the rule's sentence, no log row.
+  | { kind: 'RULED_OUT'; reason: string };
 
 interface LeadForTemplate {
   sellerFirstName?: string | null;
@@ -394,6 +398,19 @@ export class CampaignExecutionService implements OnModuleInit {
       return;
     }
 
+    if (outcome.kind === 'RULED_OUT') {
+      await this.prisma.campaignEnrollment.update({
+        where: { id: enrollment.id },
+        data: {
+          status: 'PAUSED',
+          nextSendAt: null,
+          waitReason: `Stopped by the outreach rules: ${outcome.reason}`.slice(0, 500),
+        },
+      });
+      this.logger.warn(`Enrollment ${enrollment.id} step ${currentStep.stepOrder} stopped by the outreach rules: ${outcome.reason}`);
+      return;
+    }
+
     if (outcome.kind === 'STOPPED') {
       await this.prisma.campaignMessageLog.create({
         data: {
@@ -639,19 +656,36 @@ export class CampaignExecutionService implements OnModuleInit {
     renderedBody: string,
     renderedSubject: string | undefined,
   ): Promise<StepOutcome> {
-    // A surplus file a person put on hold waits, step and attempts untouched,
-    // and carries on where it was once released. Checked a day at a time.
+    // The surplus outreach rules, read fresh at every send so a claim filed
+    // or a hold put on mid-drip stops it. A refusal that clears by itself (a
+    // hold, a claim on file, before day 110) waits with the step and the
+    // attempts untouched, and carries on where it was. Any other ends it.
     if (lead.source === 'SURPLUS') {
-      const held = await this.prisma.surplusDetail.findUnique({
+      const d = await this.prisma.surplusDetail.findUnique({
         where: { leadId: lead.id },
-        select: { heldAt: true, holdReason: true },
+        select: OUTREACH_CASE_SELECT,
       });
-      if (held?.heldAt) {
-        return {
-          kind: 'DEFERRED',
-          reason: `file on hold${held.holdReason ? `: ${held.holdReason}` : ''}`,
-          retryAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        };
+      const person = enrollment.heirId
+        ? await this.prisma.surplusHeir.findUnique({
+            where: { id: enrollment.heirId },
+            select: { name: true, role: true, deceased: true, doNotCall: true },
+          })
+        : null;
+      // A person removed from the case is skipped further down, with that reason.
+      if (d && (!enrollment.heirId || person)) {
+        const gate = outreachCriteria(
+          { ...d, doNotContact: lead.doNotContact },
+          person,
+          { channel: 'drip' },
+        );
+        if (!gate.ok) {
+          if (gate.waits) {
+            const later = Date.now() + 24 * 60 * 60 * 1000;
+            const opens = gate.opensAt ? gate.opensAt.getTime() : 0;
+            return { kind: 'DEFERRED', reason: gate.detail!, retryAt: new Date(Math.max(later, opens)) };
+          }
+          return { kind: 'RULED_OUT', reason: gate.detail! };
+        }
       }
     }
 

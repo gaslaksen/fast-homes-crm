@@ -150,10 +150,12 @@ describe('sending to a person on the case', () => {
     expect(mailer.buildUnsubscribeUrl).toHaveBeenCalledWith('lead-1', 'heir-1');
   });
 
-  it('skips a person marked do not call since enrollment', async () => {
+  it('stops the drip for a person marked do not call since enrollment', async () => {
     const { svc, texts } = sendStub(son({ doNotCall: true }));
     const out = await dispatch(svc, 'TEXT');
-    expect(out.kind).toBe('SKIPPED');
+    // The outreach rules end it rather than skipping every step in turn.
+    expect(out.kind).toBe('RULED_OUT');
+    expect(out.reason).toMatch(/asked not to be contacted/);
     expect(texts).toHaveLength(0);
   });
 

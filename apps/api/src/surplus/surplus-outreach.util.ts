@@ -52,7 +52,7 @@ export function daysLeftToWork(noticeAge: number | null | undefined, daysSinceSa
   return age === null || age === undefined ? null : TRACE_MAX_AGE_DAYS - age;
 }
 
-export type OutreachGroup = 'past' | 'soon' | 'month' | 'later' | 'undated' | 'no_path' | 'hold';
+export type OutreachGroup = 'past' | 'soon' | 'month' | 'later' | 'undated' | 'no_path' | 'claim' | 'hold';
 
 export const OUTREACH_GROUP_LABEL: Record<OutreachGroup, string> = {
   past: 'Past a year',
@@ -61,14 +61,17 @@ export const OUTREACH_GROUP_LABEL: Record<OutreachGroup, string> = {
   later: 'More than 90 days',
   undated: 'No notice date',
   no_path: 'No way to reach anyone yet',
+  claim: 'Claim on file',
   hold: 'On hold',
 };
 
-export const OUTREACH_GROUP_ORDER: OutreachGroup[] = ['soon', 'month', 'later', 'undated', 'past', 'no_path', 'hold'];
+export const OUTREACH_GROUP_ORDER: OutreachGroup[] = ['soon', 'month', 'later', 'undated', 'past', 'no_path', 'claim', 'hold'];
 
 /** Which band a case sits in. Hold and no contact path come before the clock, so they sink to the bottom whatever the date. */
 export function outreachGroup(c: { queue?: string | null; daysLeft: number | null; reachable: boolean }): OutreachGroup {
   if (c.queue === SurplusQueue.HOLD) return 'hold';
+  // Somebody else's claim is pending: not worked until the clerk rules.
+  if (c.queue === SurplusQueue.CLAIM_ON_FILE) return 'claim';
   if (!c.reachable) return 'no_path';
   if (c.daysLeft === null) return 'undated';
   if (c.daysLeft < 0) return 'past';

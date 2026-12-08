@@ -99,6 +99,7 @@ const QUEUES: [string, string][] = [
   ['entity', 'Entity'],
   ['mailed', 'Letter sent'],
   ['hold', 'On hold'],
+  ['claim_on_file', 'Claim on file'],
   ['closed', 'Closed'],
 ];
 

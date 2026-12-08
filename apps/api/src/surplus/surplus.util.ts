@@ -285,6 +285,11 @@ export interface QueueFacts {
   callableAssociateCount?: number | null;
   /** One of us has mailed a letter to the address on file. */
   letterMailed?: boolean | null;
+  /**
+   * Somebody else's claim is pending and the case is not rated B or signed
+   * (claimOnFile in surplus-outreach-gate.util.ts).
+   */
+  claimOnFile?: boolean | null;
   /** A person put the file on hold, and why. */
   onHold?: boolean | null;
   holdReason?: string | null;
@@ -319,6 +324,10 @@ export function queueOf(f: QueueFacts): SurplusQueue {
   // before everything else, so a held file never reads as callable however
   // good its numbers are.
   if (f.onHold) return SurplusQueue.HOLD;
+
+  // Somebody else's claim is pending: not worked until the clerk rules. Back
+  // in a working queue by itself when the next pull reads the denial.
+  if (f.claimOnFile) return SurplusQueue.CLAIM_ON_FILE;
 
   // A dead claimant is tested before contactability, and that ordering is the
   // point of this queue. Their own phone number is worthless: they cannot sign,
@@ -423,6 +432,8 @@ export function queueReason(f: QueueFacts): string {
         return `Paused until ${day}${f.holdReason ? `: ${f.holdReason}` : ''}`;
       }
       return f.holdReason ? `On hold: ${f.holdReason}` : 'On hold';
+    case SurplusQueue.CLAIM_ON_FILE:
+      return "Somebody else's claim is pending. Back by itself if the clerk denies it";
     case SurplusQueue.ENTITY:
       return 'Entity claimant, the registered agent on Sunbiz is who can sign';
     case SurplusQueue.HEIRS:

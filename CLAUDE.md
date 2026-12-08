@@ -163,6 +163,14 @@ Surplus funds (Florida overages):
   else's claim is pending, the claim is assigned or paid out, the notice is
   over a year old, or the county lists the claimant as dead (estates get the
   estate search instead). Relatives: only the spouse and likely children.
+- Every outreach path goes through one gate, `outreachCriteria` (case rules
+  alone: `caseOutreach`) in `apps/api/src/surplus/surplus-outreach-gate.util.ts`.
+  It refuses a pending competing claim (unless rated B), closed or Dead,
+  past day 365 or day 340, before day 110 (letters to A/B from day 50 after
+  the sale), a hold, the dead claimant and an opt-out. Signed cases and the
+  clerk are never refused. Drips, letters and cadence tasks are blocked; a
+  send by hand is only warned. A drip waits on a claim, a hold or the
+  window and resumes by itself; any other refusal pauses it.
 - BatchData and Endato are dropped. The IDI batch (export CSV, upload at IDI,
   import the results) is the only skip trace.
 - Claude web searches (social profiles, obituaries) run only when a person

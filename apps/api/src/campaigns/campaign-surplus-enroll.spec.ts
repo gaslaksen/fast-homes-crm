@@ -15,6 +15,8 @@ function stub(lead: any) {
       findMany: jest.fn(async () => [EMAIL_CAMPAIGN]),
     },
     lead: { findUnique: jest.fn(async () => lead) },
+    // An open case inside the window: the outreach rules let it through.
+    surplusDetail: { findUnique: jest.fn(async () => ({ claimStatus: 'open', stage: 'New' })) },
     campaignEnrollment: {
       findUnique: jest.fn(async () => null),
       create: jest.fn(async ({ data }: any) => { created.push(data); return { id: 'enr-1', ...data }; }),

@@ -518,6 +518,7 @@ const QUEUES: [string, string][] = [
   ['entity', 'Entity'],
   ['mailed', 'Letter sent'],
   ['hold', 'On hold'],
+  ['claim_on_file', 'Claim on file'],
   ['closed', 'Closed'],
 ];
 const QUEUE_LABEL: Record<string, string> = Object.fromEntries(QUEUES);
@@ -526,7 +527,7 @@ const QUEUE_LABEL: Record<string, string> = Object.fromEntries(QUEUES);
  * match, Find the heirs, Send to IDI, Research by name, Entity) were not being
  * clicked and are one pick away in the Filters drawer's queue menu.
  */
-const FRONT_QUEUES = ['call', 'mailed', 'hold', 'closed'];
+const FRONT_QUEUES = ['call', 'mailed', 'hold', 'claim_on_file', 'closed'];
 
 /**
  * The A Tier and B Tier buttons: the rating a docket review gave the case,
@@ -657,6 +658,8 @@ const QUEUE_HELP: Record<string, string> = {
   mailed:
     'A letter went out to the address on file and nobody can be phoned. Parked until they reply, so the address is not traced or searched again. A claimant with a callable number stays in Call now even after a letter.',
   hold: 'A person put the file on hold, with a reason. Nobody works it and its drips wait until somebody releases it.',
+  claim_on_file:
+    "Somebody else's claim is pending at the clerk and the case is not rated B. Nobody works it and its drips wait. It comes back by itself when the next pull reads a denial.",
   closed: 'Paid out, already assigned, or do-not-call. Nothing to do.',
 };
 
