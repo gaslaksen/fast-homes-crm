@@ -20,7 +20,7 @@
  * {{feeTerms}} is filled from the schedule and the rule for THIS case.
  */
 
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -38,7 +38,8 @@ import {
   surplusFeeSchedule,
   surplusFeeScheduleLabel,
 } from '@fast-homes/shared';
-import { DIG_DEEPER_BRAND } from '../common/company.constants';
+import { Brand, DIG_DEEPER_BRAND } from '../common/company.constants';
+import { BrandsService, brandFromRow } from '../companies/brands.service';
 import { ruleFor } from './surplus-compliance';
 import { CLAIM_STATUS_LABEL } from './surplus-classify.util';
 import { relativeOutreachScript } from './surplus-name-search.util';
@@ -58,18 +59,18 @@ export const MERGE_FIELDS: { key: string; meaning: string }[] = [
   { key: 'feeSchedule', meaning: "The agreement's fee in words: 30% of the recovery" },
   { key: 'estimatedFee', meaning: "The fee the schedule would earn on the surplus stated in the notice, for the Schedule of Funds" },
   { key: 'estimatedNet', meaning: 'The surplus stated in the notice less the estimated fee' },
-  { key: 'callbackNumber', meaning: 'The Dig Deeper line' },
+  { key: 'callbackNumber', meaning: "The company's callback line" },
   { key: 'callerName', meaning: 'Your first name' },
-  { key: 'companyName', meaning: 'D.I.G. Deeper LLC, as filed on Sunbiz' },
-  { key: 'companyShortName', meaning: 'D.I.G. Deeper, the spoken name for a script' },
+  { key: 'companyName', meaning: 'The company name as filed with the state' },
+  { key: 'companyShortName', meaning: 'The spoken company name, for a script' },
   { key: 'companyAddress', meaning: 'The business address, for a document' },
   { key: 'caseNumber', meaning: "The clerk's case, file or tax deed number" },
   { key: 'parcelId', meaning: 'The parcel number (STRAP number in Lee)' },
   { key: 'saleDate', meaning: 'The date of the tax deed sale, spelled out' },
   { key: 'website', meaning: 'The company website, once there is one' },
-  { key: 'websiteUrl', meaning: 'The website as a full link, from DIGDEEPER_WEBSITE_URL' },
-  { key: 'sunbizLink', meaning: "The company's Florida state filing on Sunbiz, from DIGDEEPER_SUNBIZ_URL" },
-  { key: 'onePagerLink', meaning: 'The one-page company overview PDF, from DIGDEEPER_ONEPAGER_URL' },
+  { key: 'websiteUrl', meaning: 'The website as a full link, from the company settings' },
+  { key: 'sunbizLink', meaning: "The company's state filing (Sunbiz), from the company settings" },
+  { key: 'onePagerLink', meaning: 'The one-page company overview PDF, from the company settings' },
   { key: 'window', meaning: 'The decision window asked for at the close' },
   { key: 'today', meaning: "Today's date, for the top of a letter or document" },
   { key: 'claimantAddress', meaning: "The claimant's mailing address on file, one line" },
@@ -469,35 +470,49 @@ export class SurplusTemplatesService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    /** Which company runs surplus. Optional only so specs can build the service bare. */
+    @Optional() private brands?: BrandsService,
   ) {}
 
   /**
-   * The links the credibility packet carries. Read from config rather than
-   * the brand constants because they arrive one at a time as the website,
-   * the Sunbiz record and the one-pager get made, and each is the on switch
-   * for its own line.
+   * The company surplus claimants hear from: whoever runs Surplus Funds in
+   * the account (D.I.G. Deeper for you), from the brands table.
    */
-  credibilityLinks(): { websiteUrl: string | null; sunbizLink: string | null; onePagerLink: string | null } {
-    const get = (k: string) => (this.config.get<string>(k) || '').trim() || null;
-    return {
-      websiteUrl: get('DIGDEEPER_WEBSITE_URL'),
-      sunbizLink: get('DIGDEEPER_SUNBIZ_URL'),
-      onePagerLink: get('DIGDEEPER_ONEPAGER_URL'),
-    };
+  private async surplusBrand(organizationId?: string | null): Promise<Brand> {
+    if (this.brands) return this.brands.forLead({ source: LeadSource.SURPLUS, organizationId });
+    return brandFromRow({ key: DIG_DEEPER_BRAND.key, legalName: DIG_DEEPER_BRAND.companyName }, (k) => this.config.get<string>(k));
+  }
+
+  /**
+   * The links the credibility packet carries, off the surplus company. Each
+   * is the on switch for its own line, so the packet waits until all three
+   * exist.
+   */
+  async credibilityLinks(
+    organizationId?: string | null,
+  ): Promise<{ websiteUrl: string | null; sunbizLink: string | null; onePagerLink: string | null }> {
+    const b = await this.surplusBrand(organizationId);
+    return { websiteUrl: b.websiteUrl || null, sunbizLink: b.filingUrl || null, onePagerLink: b.onePagerUrl || null };
   }
 
   /** Whether the packet can go out at all, and what is missing if not. */
-  credibilityReadiness(): { ready: boolean; missing: string[]; items: string[] } {
-    const links = this.credibilityLinks();
+  async credibilityReadiness(organizationId?: string | null): Promise<{ ready: boolean; missing: string[]; items: string[] }> {
+    const links = await this.credibilityLinks(organizationId);
     const missing: string[] = [];
-    if (!links.websiteUrl) missing.push('DIGDEEPER_WEBSITE_URL');
-    if (!links.sunbizLink) missing.push('DIGDEEPER_SUNBIZ_URL');
-    if (!links.onePagerLink) missing.push('DIGDEEPER_ONEPAGER_URL');
+    if (!links.websiteUrl) missing.push('websiteUrl');
+    if (!links.sunbizLink) missing.push('sunbizUrl');
+    if (!links.onePagerLink) missing.push('onePagerUrl');
     return {
       ready: missing.length === 0,
       missing,
       items: ['website', 'Sunbiz filing', 'one-pager', 'callback number'],
     };
+  }
+
+  /** Who a letter or document is from: the surplus company's name, phone and website. */
+  async senderOf(organizationId?: string | null): Promise<{ companyName: string; phone: string; website: string | null }> {
+    const b = await this.surplusBrand(organizationId);
+    return { companyName: b.companyName, phone: b.phone, website: b.website || b.websiteUrl || null };
   }
 
   /**
@@ -508,7 +523,7 @@ export class SurplusTemplatesService {
   async credibilityFor(leadId: string, organizationId?: string | null, userId?: string | null, heirId?: string | null) {
     const built = await this.fieldsFor(leadId, organizationId, userId);
     if (!built) throw new BadRequestException('Surplus lead not found');
-    const readiness = this.credibilityReadiness();
+    const readiness = await this.credibilityReadiness(organizationId);
     const active = await this.list(organizationId, built.facts.county);
 
     // Who is reading it. The packet used to address the claimant whoever
@@ -707,7 +722,7 @@ export class SurplusTemplatesService {
       };
     };
 
-    const readiness = this.credibilityReadiness();
+    const readiness = await this.credibilityReadiness(organizationId);
     return {
       facts,
       scripts: {
@@ -789,11 +804,7 @@ export class SurplusTemplatesService {
       unfilled: unfilledFields(body),
       claimant: built.facts.claimant,
       propertyAddress: built.facts.propertyAddress,
-      sender: {
-        companyName: DIG_DEEPER_BRAND.companyName,
-        phone: DIG_DEEPER_BRAND.phone,
-        website: DIG_DEEPER_BRAND.website || this.credibilityLinks().websiteUrl || null,
-      },
+      sender: await this.senderOf(organizationId),
       today: built.fields.today,
     };
   }
@@ -908,11 +919,7 @@ export class SurplusTemplatesService {
       items,
       /** For the cover sheet: exactly what is in this envelope. */
       contents: includedNames,
-      sender: {
-        companyName: DIG_DEEPER_BRAND.companyName,
-        phone: DIG_DEEPER_BRAND.phone,
-        website: DIG_DEEPER_BRAND.website || this.credibilityLinks().websiteUrl || null,
-      },
+      sender: await this.senderOf(organizationId),
       today: built.fields.today,
     };
   }
@@ -984,12 +991,7 @@ export class SurplusTemplatesService {
         name: recipientName,
         address: recipientAddress || null,
       },
-      sender: {
-        companyName: DIG_DEEPER_BRAND.companyName,
-        phone: DIG_DEEPER_BRAND.phone,
-        callerName: built.facts.callerName,
-        website: DIG_DEEPER_BRAND.website || this.credibilityLinks().websiteUrl || null,
-      },
+      sender: { ...(await this.senderOf(organizationId)), callerName: built.facts.callerName },
       claimant: built.facts.claimant,
       propertyAddress: built.facts.propertyAddress,
       today,
@@ -998,6 +1000,7 @@ export class SurplusTemplatesService {
 
   /** The facts and merge fields for one claimant. Shared by every renderer. */
   private async fieldsFor(leadId: string, organizationId?: string | null, userId?: string | null) {
+    const brand = await this.surplusBrand(organizationId);
     const lead = await this.prisma.lead.findFirst({
       where: {
         id: leadId,
@@ -1087,15 +1090,15 @@ export class SurplusTemplatesService {
       doNotCall: !!d.doNotCall,
       feeTerms,
       feeCap: rule?.feeCap ?? null,
-      callbackNumber: DIG_DEEPER_BRAND.phone,
+      callbackNumber: brand.phone,
       callerName: caller?.firstName || '',
-      companyName: DIG_DEEPER_BRAND.companyName,
-      website: DIG_DEEPER_BRAND.website || 'our website (coming soon)',
+      companyName: brand.companyName,
+      website: brand.website || 'our website (coming soon)',
       window: '24 to 48 hours',
       recoveriesCount,
       referenceLine,
     };
-    const links = this.credibilityLinks();
+    const links = await this.credibilityLinks(organizationId);
     const fields: Record<string, string | number | boolean | null> = {
       ...facts,
       ...links,
@@ -1125,15 +1128,15 @@ export class SurplusTemplatesService {
       estimatedFee: facts.surplusAmount != null ? `$${Math.round(estimated.fee).toLocaleString('en-US')}` : null,
       estimatedNet:
         facts.surplusAmount != null ? `$${Math.round(facts.surplusAmount - estimated.fee).toLocaleString('en-US')}` : null,
-      companyShortName: DIG_DEEPER_BRAND.shortName || DIG_DEEPER_BRAND.companyName,
-      companyAddress: DIG_DEEPER_BRAND.address || null,
+      companyShortName: brand.shortName || brand.companyName,
+      companyAddress: brand.address || null,
       parcelId: d.parcelId || null,
       saleDate: d.saleDate
         ? new Date(d.saleDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
         : null,
     };
     // The bare website merge field reads as a link too once one exists.
-    if (!DIG_DEEPER_BRAND.website && links.websiteUrl) fields.website = links.websiteUrl;
+    if (!brand.website && links.websiteUrl) fields.website = links.websiteUrl;
 
     return { facts, fields, detail: d };
   }

@@ -48,6 +48,19 @@ model Brand {
   address        String?
   /// A person's sends end with name, company, website and phone.
   signOff        Boolean      @default(false)
+  /// Mailgun sending domain, e.g. "crm.digdeeperllc.com". Null falls back
+  /// to the Railway variable for this company (BrandsService).
+  emailDomain      String?
+  /// The address automated email comes from, e.g. "deals@digdeeperllc.com".
+  emailFromAddress String?
+  /// The display name on that address. Null uses legalName.
+  emailFromName    String?
+  /// The state business filing (Sunbiz) link in the credibility packet.
+  filingUrl        String?
+  /// The one-page PDF in the credibility packet.
+  onePagerUrl      String?
+  /// The name the AI texts as. Null is "Dax".
+  aiPersonaName    String?
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt

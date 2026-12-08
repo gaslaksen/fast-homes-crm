@@ -1421,7 +1421,10 @@ export class SurplusService {
       checkSentAt: d.checkSentAt,
       checkSentMethod: d.checkSentMethod,
       checkSentTrackingNumber: d.checkSentTrackingNumber,
-      company: { name: DIG_DEEPER_BRAND.companyName, phone: DIG_DEEPER_BRAND.phone },
+      company: await this.templates
+        .senderOf(organizationId)
+        .then((c) => ({ name: c.companyName, phone: c.phone }))
+        .catch(() => ({ name: DIG_DEEPER_BRAND.companyName, phone: DIG_DEEPER_BRAND.phone })),
       today: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }),
     };
   }

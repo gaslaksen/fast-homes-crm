@@ -19,7 +19,8 @@ import {
   CAMP_STEPS,
   FALLBACK_MESSAGES,
 } from './drip.constants';
-import { businessNameForLead } from '../common/company.constants';
+import { businessNameForLead, withPersona } from '../common/company.constants';
+import { BrandsService } from '../companies/brands.service';
 import { SendRefusedError } from '../messages/send-guard';
 
 @Injectable()
@@ -36,6 +37,8 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
     private config: ConfigService,
     /** Recipient-local send hours. Optional only so specs can build the service bare. */
     @Optional() private sendHours?: SendHoursService,
+    /** Which company the lead sends as. Optional only so specs can build the service bare. */
+    @Optional() private brands?: BrandsService,
   ) {}
 
   private getRedisConnection() {
@@ -295,7 +298,10 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
     });
     if (!lead) return;
 
-    const dripBusinessName = businessNameForLead(lead.source, (lead as any).organization?.name);
+    const dripBusinessName = this.brands
+      ? await this.brands.businessNameForLead(lead, (lead as any).organization?.name)
+      : businessNameForLead(lead.source, (lead as any).organization?.name);
+    const dripPersona = this.brands ? (await this.brands.forLead(lead)).personaName : undefined;
 
     if (!['NEW', 'ATTEMPTING_CONTACT'].includes(lead.status)) {
       await this.cancelSequence(sequenceId, `Lead status changed to ${lead.status}`);
@@ -349,9 +355,10 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
       // In demo mode, use the appropriate fallback message.
       // If the seller already replied, never send the first-contact fallback —
       // use the fallback for the NEXT unanswered step instead.
-      messageBody = FALLBACK_MESSAGES[nextStep.key]
-        .replace('{name}', lead.sellerFirstName)
-        .replace('{address}', lead.propertyAddress);
+      messageBody = withPersona(
+        FALLBACK_MESSAGES[nextStep.key].replace('{name}', lead.sellerFirstName).replace('{address}', lead.propertyAddress),
+        dripPersona,
+      );
     } else {
       try {
         // Only add intro instructions when there are NO messages at all
@@ -362,6 +369,7 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
             sellerName: lead.sellerFirstName,
             propertyAddress: lead.propertyAddress,
             businessName: dripBusinessName,
+            personaName: dripPersona,
             conversationHistory: lead.messages.map(
               (m) => `${m.direction}: ${m.body}`,
             ),
@@ -377,10 +385,13 @@ export class DripService implements OnModuleInit, OnModuleDestroy {
         messageBody = drafts.message;
       } catch (err) {
         this.logger.warn(`AI generation failed, using fallback: ${err.message}`);
-        messageBody = FALLBACK_MESSAGES[nextStep.key]
-          .replace('{name}', lead.sellerFirstName)
-          .replace('{address}', lead.propertyAddress)
-          .replace('{businessName}', dripBusinessName);
+        messageBody = withPersona(
+          FALLBACK_MESSAGES[nextStep.key]
+            .replace('{name}', lead.sellerFirstName)
+            .replace('{address}', lead.propertyAddress)
+            .replace('{businessName}', dripBusinessName),
+          dripPersona,
+        );
       }
     }
 

@@ -567,8 +567,9 @@ export class SurplusController {
 
   /** Whether the credibility packet can be sent, and what is missing if not. */
   @Get('credibility/status')
-  credibilityStatus() {
-    return this.templates.credibilityReadiness();
+  credibilityStatus(@Headers('authorization') authHeader?: string) {
+    const { organizationId } = this.decodeToken(authHeader);
+    return this.templates.credibilityReadiness(organizationId || null);
   }
 
   /**

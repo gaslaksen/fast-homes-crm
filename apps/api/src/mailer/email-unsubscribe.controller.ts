@@ -11,7 +11,8 @@ import {
 import { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from './mailer.service';
-import { Brand, DEFAULT_BRAND, brandForLeadSource } from '../common/company.constants';
+import { Brand } from '../common/company.constants';
+import { BrandsService } from '../companies/brands.service';
 import { Public } from '../auth/public.decorator';
 import { OptOutService } from '../opt-out/opt-out.service';
 
@@ -36,6 +37,7 @@ export class EmailUnsubscribeController {
     private prisma: PrismaService,
     private mailerService: MailerService,
     private optOut: OptOutService,
+    private brands: BrandsService,
   ) {}
 
   @Get()
@@ -53,27 +55,28 @@ export class EmailUnsubscribeController {
 
   private async processUnsubscribe(
     token: string,
-  ): Promise<{ ok: boolean; message: string; brand: Brand }> {
+  ): Promise<{ ok: boolean; message: string; brand: Brand | null }> {
     const who = this.mailerService.verifyUnsubscribeToken(token || '');
     if (!who) {
       this.logger.warn(`Unsubscribe rejected: invalid token`);
-      // No lead, so no brand to show: fall back to the default.
-      return { ok: false, message: 'Invalid or expired unsubscribe link.', brand: DEFAULT_BRAND };
+      // No lead, so no company to name. The page shows none rather than
+      // guessing one the reader never heard from.
+      return { ok: false, message: 'Invalid or expired unsubscribe link.', brand: null };
     }
 
     const { leadId, heirId } = who;
     const lead = await this.prisma.lead.findUnique({
       where: { id: leadId },
-      select: { id: true, sellerEmail: true, source: true },
+      select: { id: true, sellerEmail: true, source: true, organizationId: true },
     });
     if (!lead) {
       this.logger.warn(`Unsubscribe rejected: lead ${leadId} not found`);
-      return { ok: false, message: 'Lead not found.', brand: DEFAULT_BRAND };
+      return { ok: false, message: 'Lead not found.', brand: null };
     }
 
     // The page must name the same company the email did, or the seller lands
     // on an unsubscribe confirmation from a business they never heard from.
-    const brand = brandForLeadSource(lead.source);
+    const brand = await this.brands.forLead(lead);
 
     // A person on a surplus case (a son, a neighbor) unsubscribes themselves.
     // The claimant's opt-out is likewise the claimant's alone: everyone else
@@ -104,7 +107,7 @@ export class EmailUnsubscribeController {
     };
   }
 
-  private renderPage({ ok, message, brand }: { ok: boolean; message: string; brand: Brand }): string {
+  private renderPage({ ok, message, brand }: { ok: boolean; message: string; brand: Brand | null }): string {
     const title = ok ? 'Unsubscribed' : 'Something went wrong';
     const color = ok ? '#0a7d30' : '#b42318';
     return `<!DOCTYPE html>
@@ -118,9 +121,9 @@ export class EmailUnsubscribeController {
 <div style="max-width:520px;margin:80px auto;padding:32px 28px;background:#ffffff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.08);text-align:center;">
   <div style="font-size:20px;font-weight:600;color:${color};margin-bottom:12px;">${title}</div>
   <div style="font-size:15px;color:#444;line-height:1.5;">${message}</div>
-  <div style="margin-top:24px;font-size:13px;color:#888;">
-    ${brand.companyName} &middot; ${brand.phone}
-  </div>
+  ${brand ? `<div style="margin-top:24px;font-size:13px;color:#888;">
+    ${brand.companyName}${brand.phone ? ` &middot; ${brand.phone}` : ''}
+  </div>` : ''}
 </div>
 </body>
 </html>`;
