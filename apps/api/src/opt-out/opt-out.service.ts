@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import {
   ENDED_ENROLLMENT_STATUSES,
   OptOutSource,
@@ -57,7 +58,11 @@ const DETAILS = ['surplusDetail', 'probateDetail', 'taxSaleDetail', 'foreclosure
 export class OptOutService {
   private readonly logger = new Logger(OptOutService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    /** The account's audit log. Optional only so specs can build the service bare. */
+    @Optional() private audit?: AuditService,
+  ) {}
 
   async optOutLead(leadId: string, opts: OptOutOpts): Promise<OptOutResult> {
     const lead = await this.prisma.lead.findUnique({
@@ -227,6 +232,26 @@ export class OptOutService {
       });
     } catch (err: any) {
       this.logger.warn(`Could not log ${type} for lead ${leadId}: ${err.message}`);
+    }
+    // Also on the account's audit log, which outlives the lead: the lead's
+    // own history goes when the lead is deleted.
+    if (this.audit) {
+      const lead = await this.prisma.lead
+        .findUnique({ where: { id: leadId }, select: { organizationId: true, sellerFirstName: true, sellerLastName: true, propertyAddress: true } })
+        .catch(() => null);
+      await this.audit.record({
+        organizationId: lead?.organizationId ?? null,
+        actorUserId: opts.userId || null,
+        action: type === 'OPTED_IN' ? 'opt_out.undo' : 'opt_out.set',
+        area: 'opt_out',
+        targetType: 'lead',
+        targetId: leadId,
+        targetLabel: lead
+          ? [`${lead.sellerFirstName || ''} ${lead.sellerLastName || ''}`.trim(), lead.propertyAddress].filter(Boolean).join(', ')
+          : null,
+        summary: description,
+        details: metadata,
+      });
     }
   }
 }

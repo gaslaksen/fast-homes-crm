@@ -58,6 +58,11 @@ export const authAPI = {
 
 // Leads API
 // The companies the signed-in user can switch between, each with its pipelines.
+// Settings > Activity log: who changed what in the account.
+export const auditAPI = {
+  list: (params?: { area?: string; userId?: string; q?: string; before?: string }) => api.get('/audit', { params }),
+};
+
 export const companiesAPI = {
   list: () => api.get('/companies'),
   /** Settings > Companies: each company's stored details and what sends use. */

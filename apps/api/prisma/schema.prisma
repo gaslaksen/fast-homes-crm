@@ -3202,3 +3202,35 @@ model WebInquiry {
   @@map("web_inquiries")
 }
 
+
+/// Who changed what in the account, kept forever (Road to January 3.3).
+/// Plain ids and names, no foreign keys: an entry must outlive the user,
+/// the lead or the campaign it is about. Written by AuditService and the
+/// @Audited tag on routes; writing one never blocks the change itself.
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String?
+  /// Null for something the system or a contact did (a STOP text, a failed sign-in).
+  actorUserId    String?
+  /// Kept as text so the log reads the same after the person is removed.
+  actorName      String?
+  /// What happened, dotted: "phone_number.update", "leads.bulk_delete", "auth.sign_in".
+  action         String
+  /// The Activity log filter: settings, company, team, campaign, leads, surplus,
+  /// foreclosures, probate, opt_out, sign_in.
+  area           String
+  targetType     String?
+  targetId       String?
+  targetLabel    String?
+  /// One plain sentence for the list.
+  summary        String
+  before         Json?
+  after          Json?
+  /// Anything else worth keeping: lead names on a bulk delete, the IP on a sign-in.
+  details        Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, area, createdAt])
+  @@map("audit_events")
+}

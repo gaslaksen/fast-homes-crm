@@ -20,6 +20,12 @@ import { UpdateComplianceDto } from './update-compliance.dto';
 import { ComplianceService } from '../messages/compliance.service';
 import { PhoneNumbersService } from '../phone-numbers/phone-numbers.service';
 import * as jwt from 'jsonwebtoken';
+import { Audited } from '../audit/audited.decorator';
+
+const numberRow = (prisma: PrismaService, id?: string) =>
+  id ? prisma.phoneNumber.findUnique({ where: { id } }) : Promise.resolve(null);
+const promptRow = (prisma: PrismaService, id?: string) =>
+  id ? prisma.aiPrompt.findUnique({ where: { id } }) : Promise.resolve(null);
 
 @Controller('settings')
 export class SettingsController {
@@ -103,6 +109,12 @@ export class SettingsController {
     return this.phoneNumbers.list({ includeInactive: true });
   }
 
+  @Audited({
+    action: 'phone_number.create',
+    area: 'settings',
+    summary: (c) => `Phone number ${c.result?.number || c.body?.number || ''} added`,
+    target: (c) => ({ type: 'phone_number', id: c.result?.id, label: c.result?.number || c.body?.number }),
+  })
   @Post('phone-numbers')
   async addPhoneNumber(
     @Body() body: { number: string; label?: string; smsEnabled?: boolean; voiceEnabled?: boolean; isDefault?: boolean; brandId?: string | null },
@@ -110,11 +122,25 @@ export class SettingsController {
     return this.phoneNumbers.create(body);
   }
 
+  @Audited({
+    action: 'phone_number.update',
+    area: 'settings',
+    load: (prisma, req) => numberRow(prisma, req.params?.id),
+    summary: (c) => `Phone number ${c.after?.number || c.before?.number || ''} edited`,
+    target: (c) => ({ type: 'phone_number', id: c.params.id, label: c.after?.number || c.before?.number }),
+  })
   @Patch('phone-numbers/:id')
   async updatePhoneNumber(@Param('id') id: string, @Body() body: any) {
     return this.phoneNumbers.update(id, body);
   }
 
+  @Audited({
+    action: 'phone_number.delete',
+    area: 'settings',
+    load: (prisma, req) => numberRow(prisma, req.params?.id),
+    summary: (c) => `Phone number ${c.before?.number || ''} removed`,
+    target: (c) => ({ type: 'phone_number', id: c.params.id, label: c.before?.number }),
+  })
   @Delete('phone-numbers/:id')
   async deletePhoneNumber(@Param('id') id: string) {
     return this.phoneNumbers.remove(id);
@@ -129,6 +155,12 @@ export class SettingsController {
     return this.complianceService.get();
   }
 
+  @Audited({
+    action: 'compliance.update',
+    area: 'settings',
+    load: (prisma) => prisma.messagingCompliance.findUnique({ where: { id: 'default' } }),
+    summary: () => 'Messaging compliance settings changed',
+  })
   @Patch('compliance')
   async updateCompliance(@Body() body: UpdateComplianceDto) {
     return this.complianceService.update(body);
@@ -145,6 +177,12 @@ export class SettingsController {
     });
   }
 
+  @Audited({
+    action: 'drip_settings.update',
+    area: 'settings',
+    load: (prisma) => prisma.dripSettings.findUnique({ where: { id: 'default' } }),
+    summary: () => 'Drip settings changed',
+  })
   @Patch('drip')
   async updateDrip(@Body() body: UpdateDripDto) {
     return this.prisma.dripSettings.upsert({
@@ -196,11 +234,24 @@ export class SettingsController {
     return prompt;
   }
 
+  @Audited({
+    action: 'ai_prompt.create',
+    area: 'settings',
+    summary: (c) => `AI prompt "${c.result?.name || c.body?.name || c.body?.scenario || ''}" added`,
+    target: (c) => ({ type: 'ai_prompt', id: c.result?.id, label: c.result?.name }),
+  })
   @Post('prompts')
   async createPrompt(@Body() body: CreateAiPromptDto) {
     return this.prisma.aiPrompt.create({ data: body });
   }
 
+  @Audited({
+    action: 'ai_prompt.update',
+    area: 'settings',
+    load: (prisma, req) => promptRow(prisma, req.params?.id),
+    summary: (c) => `AI prompt "${c.after?.name || c.before?.name || ''}" edited`,
+    target: (c) => ({ type: 'ai_prompt', id: c.params.id, label: c.after?.name || c.before?.name }),
+  })
   @Patch('prompts/:id')
   async updatePrompt(@Param('id') id: string, @Body() body: UpdateAiPromptDto) {
     const existing = await this.prisma.aiPrompt.findUnique({ where: { id } });
@@ -208,6 +259,13 @@ export class SettingsController {
     return this.prisma.aiPrompt.update({ where: { id }, data: body });
   }
 
+  @Audited({
+    action: 'ai_prompt.delete',
+    area: 'settings',
+    load: (prisma, req) => promptRow(prisma, req.params?.id),
+    summary: (c) => `AI prompt "${c.before?.name || ''}" deleted`,
+    target: (c) => ({ type: 'ai_prompt', id: c.params.id, label: c.before?.name }),
+  })
   @Delete('prompts/:id')
   async deletePrompt(@Param('id') id: string) {
     const existing = await this.prisma.aiPrompt.findUnique({ where: { id } });

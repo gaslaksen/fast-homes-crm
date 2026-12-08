@@ -99,6 +99,21 @@ export default function SettingsPage() {
           <span className="text-primary-600 font-medium text-sm">Edit companies &rarr;</span>
         </Link>
 
+        {/* Activity log */}
+        <Link
+          href="/settings/activity"
+          className="card max-w-2xl mb-6 flex items-center justify-between hover:shadow-md transition-shadow"
+        >
+          <div>
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Activity Log</h3>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Who changed what: settings, companies, the team, campaigns, bulk changes and deletions, opt-outs and
+              sign-ins.
+            </p>
+          </div>
+          <span className="text-primary-600 font-medium text-sm">View log &rarr;</span>
+        </Link>
+
         {/* AI Prompts Link */}
         <Link
           href="/settings/prompts"

@@ -105,6 +105,12 @@ auto-responding, so the two systems do not both message the lead.
 - **`next build` lints, and an ESLint error fails the Vercel deploy.** Run
   `npx next lint` from `apps/web` before any web PR. Escape apostrophes and
   quotes in JSX text (`&apos;`, `&ldquo;`, `&rdquo;`). Existing warnings are fine.
+- **New account-wide writes go on the audit log.** Tag a settings, team,
+  company, campaign, bulk or delete route with `@Audited` (see
+  `apps/api/src/audit/audited.decorator.ts`); give it `load` for before and
+  after, and `leadIds` so a delete keeps the names. Opt-outs and sign-ins
+  record through `AuditService` directly. It is shown on Settings >
+  Activity Log and kept forever.
 - **Removed teammates are `users.deactivatedAt`, not deleted.** Anything that
   lists teammates to ring, email, push or count must filter
   `deactivatedAt: null`. Name lookups for history keep them. The auth guard

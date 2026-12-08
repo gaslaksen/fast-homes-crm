@@ -41,6 +41,14 @@ export class AuthService {
     };
   }
 
+  /** Who an email belongs to, for the sign-in audit entry. Null when nobody. */
+  async accountOfEmail(email: string): Promise<{ id: string; organizationId: string | null; name: string } | null> {
+    const u = await this.prisma.user
+      .findUnique({ where: { email: String(email || '').toLowerCase().trim() }, select: { id: true, organizationId: true, firstName: true, lastName: true, email: true } })
+      .catch(() => null);
+    return u ? { id: u.id, organizationId: u.organizationId, name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email } : null;
+  }
+
   async login(email: string, password: string) {
     const user = await this.prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },

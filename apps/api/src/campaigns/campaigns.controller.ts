@@ -17,6 +17,27 @@ import * as jwt from 'jsonwebtoken';
 import { CampaignsService } from './campaigns.service';
 import { CampaignEnrollmentService } from './campaign-enrollment.service';
 import { CampaignAiService } from './campaign-ai.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
+import type { PrismaService } from '../prisma/prisma.service';
+
+/** A campaign as the audit log keeps it, before and after an edit. */
+const campaignRow = (prisma: PrismaService, id?: string) =>
+  id
+    ? prisma.campaign.findUnique({
+        where: { id },
+        select: {
+          name: true,
+          isActive: true,
+          enrollmentMode: true,
+          fromNumber: true,
+          brandId: true,
+          steps: {
+            orderBy: { stepOrder: 'asc' },
+            select: { stepOrder: true, channel: true, delayDays: true, delayHours: true, subject: true, body: true, relativeBody: true, isActive: true },
+          },
+        },
+      })
+    : Promise.resolve(null);
 
 @Controller()
 export class CampaignsController {
@@ -42,6 +63,12 @@ export class CampaignsController {
 
   // ─── Campaign CRUD ────────────────────────────────────────────────────────
 
+  @Audited({
+    action: 'campaign.create',
+    area: 'campaign',
+    summary: (c) => `Campaign "${c.result?.name || c.body?.name || ''}" created`,
+    target: (c) => ({ type: 'campaign', id: c.result?.id, label: c.result?.name || c.body?.name }),
+  })
   @Post('campaigns')
   async createCampaign(
     @Body() body: any,
@@ -69,6 +96,13 @@ export class CampaignsController {
    * edit moves nobody. A save that changed a step is recorded in the
    * campaign's version history first.
    */
+  @Audited({
+    action: 'campaign.update',
+    area: 'campaign',
+    load: (prisma, req) => campaignRow(prisma, req.params?.id),
+    summary: (c) => `Campaign "${c.after?.name || c.before?.name || ''}" edited`,
+    target: (c) => ({ type: 'campaign', id: c.params.id, label: c.after?.name || c.before?.name }),
+  })
   @Put('campaigns/:id')
   async updateCampaign(
     @Param('id') id: string,
@@ -118,6 +152,13 @@ export class CampaignsController {
    * same save as PUT, so it is itself recorded and can be undone, enrolled
    * leads keep their place by step id, and sends only move later.
    */
+  @Audited({
+    action: 'campaign.restore',
+    area: 'campaign',
+    load: (prisma, req) => campaignRow(prisma, req.params?.id),
+    summary: (c) => `Campaign "${c.after?.name || ''}" put back to an earlier version`,
+    target: (c) => ({ type: 'campaign', id: c.params.id, label: c.after?.name }),
+  })
   @Post('campaigns/:id/revisions/:revisionId/restore')
   async restoreRevision(
     @Param('id') id: string,
@@ -140,23 +181,50 @@ export class CampaignsController {
   }
 
   /** Recover enrollments a provider outage paused in bulk. */
+  @Audited({
+    action: 'campaign.resume_paused',
+    area: 'campaign',
+    load: (prisma, req) => campaignRow(prisma, req.params?.id),
+    summary: (c) => `Every paused enrollment on "${c.after?.name || ''}" resumed`,
+    target: (c) => ({ type: 'campaign', id: c.params.id, label: c.after?.name }),
+  })
   @Post('campaigns/:id/resume-paused')
   async resumePaused(@Param('id') id: string) {
     return this.enrollmentService.resumeAllPaused(id);
   }
 
+  @Audited({
+    action: 'campaign.delete',
+    area: 'campaign',
+    load: (prisma, req) => campaignRow(prisma, req.params?.id),
+    summary: (c) => `Campaign "${c.before?.name || ''}" deleted`,
+    target: (c) => ({ type: 'campaign', id: c.params.id, label: c.before?.name }),
+  })
   @Delete('campaigns/:id')
   async deleteCampaign(@Param('id') id: string, @Headers('authorization') authHeader?: string) {
     const { organizationId } = this.decodeToken(authHeader);
     return this.campaignsService.deleteCampaign(id, organizationId);
   }
 
+  @Audited({
+    action: 'campaign.duplicate',
+    area: 'campaign',
+    summary: (c) => `Campaign "${c.result?.name || ''}" created as a copy`,
+    target: (c) => ({ type: 'campaign', id: c.result?.id, label: c.result?.name }),
+  })
   @Post('campaigns/:id/duplicate')
   async duplicateCampaign(@Param('id') id: string, @Headers('authorization') authHeader?: string) {
     const { organizationId } = this.decodeToken(authHeader);
     return this.campaignsService.duplicateCampaign(id, organizationId);
   }
 
+  @Audited({
+    action: 'campaign.toggle',
+    area: 'campaign',
+    load: (prisma, req) => campaignRow(prisma, req.params?.id),
+    summary: (c) => `Campaign "${c.after?.name || ''}" switched ${c.after?.isActive ? 'on' : 'off'}`,
+    target: (c) => ({ type: 'campaign', id: c.params.id, label: c.after?.name }),
+  })
   @Patch('campaigns/:id/toggle')
   async toggleCampaign(
     @Param('id') id: string,
@@ -194,6 +262,13 @@ export class CampaignsController {
   }
 
   /** Bulk enroll. Reports per-lead skips rather than failing the whole batch. */
+  @Audited({
+    action: 'campaign.bulk_enroll',
+    area: 'campaign',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(c.result?.enrolled ?? 0, 'lead')} enrolled in a campaign${c.result?.skipped?.length ? `, ${c.result.skipped.length} skipped` : ''}`,
+    target: (c) => ({ type: 'campaign', id: c.params.id }),
+  })
   @Post('campaigns/:id/enroll')
   async enrollLeads(
     @Param('id') campaignId: string,

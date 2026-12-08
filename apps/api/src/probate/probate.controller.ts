@@ -7,6 +7,7 @@ import { memoryStorage } from 'multer';
 import * as jwt from 'jsonwebtoken';
 import { ProbateService } from './probate.service';
 import { ProbateImportService } from './probate-import.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 const IMPORT_UPLOAD_OPTIONS = {
   storage: memoryStorage(),
@@ -127,6 +128,12 @@ export class ProbateController {
    * Set the work status on the checked leads. Marking a batch Dead from the
    * board goes through here.
    */
+  @Audited({
+    action: 'probate.bulk_status',
+    area: 'probate',
+
+    summary: (c) => `${count((c.body?.contactKeys || []).length, 'contact')} set to ${c.body?.status}`,
+  })
   @Post('bulk-status')
   async bulkStatus(
     @Body() body: { contactKeys: string[]; status: string },
@@ -141,6 +148,12 @@ export class ProbateController {
   }
 
   /** Delete every lead belonging to the checked heirs. */
+  @Audited({
+    action: 'probate.bulk_delete_contacts',
+    area: 'probate',
+
+    summary: (c) => `Every lead of ${count((c.body?.contactKeys || []).length, 'contact')} deleted`,
+  })
   @Post('bulk-delete-contacts')
   async bulkDeleteContacts(
     @Body() body: { contactKeys: string[] },
@@ -153,6 +166,12 @@ export class ProbateController {
     return this.probate.bulkDeleteContacts(body.contactKeys, organizationId);
   }
 
+  @Audited({
+    action: 'probate.bulk_delete',
+    area: 'probate',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} deleted`,
+  })
   @Post('bulk-delete')
   async bulkDelete(
     @Body() body: { ids: string[] },

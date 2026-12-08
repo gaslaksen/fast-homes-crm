@@ -1,5 +1,6 @@
 import { Controller, Get, Patch, Post, Param, Body } from '@nestjs/common';
 import { PipelineService } from './pipeline.service';
+import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 
 @Controller('pipeline')
 export class PipelineController {
@@ -22,6 +23,12 @@ export class PipelineController {
     });
   }
 
+  @Audited({
+    action: 'leads.bulk_stage',
+    area: 'leads',
+    leadIds: idsFromBody,
+    summary: (c) => `${count(idsFromBody(c.req).length, 'lead')} moved to stage ${c.body?.stage}`,
+  })
   @Post('leads/bulk-stage')
   async bulkUpdateStage(
     @Body() body: { ids: string[]; stage: string; reason?: string; userId?: string },
