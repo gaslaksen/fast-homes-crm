@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { toE164 } from '../phone-numbers/phone-numbers.service';
 import { planStepMerge } from './campaign-step-merge.util';
 import { CAMPAIGN_REVISIONS_KEPT, relativeWording, snapshotStep, stepsDiffer } from './campaign-revisions.util';
+import { assertMergeFields } from './campaign-merge-fields.util';
 
 /** Who made an edit, for the version history. */
 export interface CampaignActor {
@@ -135,6 +136,7 @@ export class CampaignsService {
 
   async createCampaign(dto: CreateCampaignDto, organizationId?: string) {
     const steps = dto.steps ?? [];
+    assertMergeFields(steps);
     const fromNumber = this.normalizeFromNumber(dto.fromNumber);
     const brandId = await this.checkBrand(dto.brandId, organizationId);
     const campaignData = { ...this.editableFields(dto), name: dto.name, fromNumber: fromNumber ?? null, brandId };
@@ -181,6 +183,7 @@ export class CampaignsService {
     actor?: CampaignActor,
   ) {
     const owned = await this.findOwned(id, organizationId);
+    if (dto.steps !== undefined) assertMergeFields(dto.steps);
     const createdByName = dto.steps !== undefined ? await this.actorName(actor) : null;
     const { steps } = dto;
     const fromNumber = this.normalizeFromNumber(dto.fromNumber);
@@ -384,7 +387,7 @@ export class CampaignsService {
       where: organizationId ? { organizationId } : undefined,
       include: {
         steps: { orderBy: { stepOrder: 'asc' } },
-        // Exclude REMOVED enrollments — they're soft-deleted history that
+        // Exclude REMOVED enrollments: they're soft-deleted history that
         // shouldn't inflate the "Enrolled" stat in the UI.
         _count: {
           select: {
@@ -418,7 +421,7 @@ export class CampaignsService {
       where: { id },
       include: {
         steps: { orderBy: { stepOrder: 'asc' } },
-        // Exclude REMOVED — see comment in getCampaigns above.
+        // Exclude REMOVED. See comment in getCampaigns above.
         _count: {
           select: {
             enrollments: { where: { status: { not: 'REMOVED' } } },
@@ -438,7 +441,7 @@ export class CampaignsService {
       stats[s.status] = s._count;
     }
 
-    // Per-step send counts. Only SENT rows — FAILED retries and SKIPPED
+    // Per-step send counts. Only SENT rows. FAILED retries and SKIPPED
     // rows should not inflate the "N sent" label in the funnel.
     const stepStats = await this.prisma.campaignMessageLog.groupBy({
       by: ['stepId'],

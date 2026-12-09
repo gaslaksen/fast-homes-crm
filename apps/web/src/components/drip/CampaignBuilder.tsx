@@ -7,6 +7,7 @@ import { formatPhoneDisplay } from '@/lib/format';
 import { useCompanies } from '@/lib/companies';
 import { describePreview, previewNeedsConfirm, CampaignEditPreview } from '@/lib/campaign-preview';
 import { relativeDraftWarning } from '@/lib/surplus-disclosure';
+import { DRIP_MERGE_FIELDS, mergeFieldProblems } from '@/lib/merge-fields';
 
 interface Step {
   id?: string;
@@ -58,13 +59,23 @@ interface CampaignBuilderProps {
   onSave?: (data: CampaignData) => void;
 }
 
-const MERGE_FIELDS = [
-  { label: '{{firstName}}', desc: 'Seller first name' },
-  { label: '{{propertyAddress}}', desc: 'Property address' },
-  { label: '{{city}}', desc: 'City' },
-  { label: '{{arvEstimate}}', desc: 'ARV estimate' },
-  { label: '{{offerAmount}}', desc: 'Offer amount' },
-];
+// Every field the send fills. senderName is left off the chips because it
+// is the same as companyName; it still works in old wording.
+const MERGE_FIELDS = DRIP_MERGE_FIELDS.filter((f) => f.key !== 'senderName').map((f) => ({
+  label: `{{${f.key}}}`,
+  desc: f.desc,
+}));
+
+/** The live warning under a box: the same problems a save would refuse. */
+function MergeFieldWarning({ texts }: { texts: (string | null | undefined)[] }) {
+  const problems = Array.from(new Set(texts.flatMap((t) => mergeFieldProblems(t))));
+  if (!problems.length) return null;
+  return (
+    <div className="text-xs text-red-600 dark:text-red-400">
+      {problems.join('. ')}. Fix it before saving: only the fields on the buttons are filled in.
+    </div>
+  );
+}
 
 const SAMPLE_DATA: Record<string, string> = {
   '{{firstName}}': 'John',
@@ -219,6 +230,7 @@ function RelativeVersion({ step, onChange }: { step: Step; onChange: (s: Step) =
         />
       </div>
 
+      <MergeFieldWarning texts={[isSms ? '' : step.relativeSubject, step.relativeBody]} />
       {warning && <div className="text-xs text-amber-700 dark:text-amber-400">{warning}</div>}
 
       {has && (
@@ -422,6 +434,8 @@ function StepEditor({
           }`}
         />
       </div>
+
+      <MergeFieldWarning texts={[isSms ? '' : step.subject, step.body]} />
 
       {/* Live preview */}
       {step.body && (
@@ -682,7 +696,7 @@ function AiSequenceModal({
             {result && (
               <div className="space-y-3">
                 <div className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  Generated {result.length} steps — preview:
+                  Generated {result.length} steps. Preview:
                 </div>
                 {result.map((s: any, i: number) => (
                   <div key={i} className="bg-gray-50 dark:bg-gray-950 rounded-xl p-3 space-y-1">
@@ -814,8 +828,14 @@ export default function CampaignBuilder({ initial, onSave }: CampaignBuilderProp
         let preview: CampaignEditPreview | null = null;
         try {
           preview = (await campaignAPI.preview(campaign.id, payload)).data;
-        } catch (err) {
+        } catch (err: any) {
           console.error('Preview failed:', err);
+          // A 400 is the wording refused (a bad merge field): say what to fix.
+          if (err?.response?.status === 400) {
+            const reason = err?.response?.data?.message;
+            alert(`Not saved. ${Array.isArray(reason) ? reason.join(' ') : reason || 'The wording was refused.'}`);
+            return;
+          }
           if (!confirm('Could not check how this change affects enrolled leads. Save anyway?')) return;
         }
         if (preview && previewNeedsConfirm(preview)) {
@@ -839,9 +859,11 @@ export default function CampaignBuilder({ initial, onSave }: CampaignBuilderProp
       }
 
       router.push('/drip-campaigns');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Save failed:', err);
-      alert('Failed to save campaign. Please try again.');
+      // A refused merge field comes back as a 400 that says what to fix.
+      const reason = err?.response?.status === 400 ? err?.response?.data?.message : null;
+      alert(reason ? `Not saved. ${Array.isArray(reason) ? reason.join(' ') : reason}` : 'Failed to save campaign. Please try again.');
     } finally {
       setSaving(false);
     }
