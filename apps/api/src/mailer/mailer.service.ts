@@ -216,6 +216,8 @@ export class MailerService {
     tags?: string[];
     /** Sending brand's verified domain; defaults to the default brand's. */
     domain?: string;
+    /** Mailgun open tracking (a pixel). Drip emails only (owner, 2026-12-09). */
+    trackOpens?: boolean;
   }): Promise<{ mailgunId: string | null }> {
     const domain = params.domain || this.domain;
     const message: Record<string, any> = {
@@ -234,6 +236,9 @@ export class MailerService {
     }
     if (params.leadId) message['v:leadId'] = params.leadId;
     if (params.tags && params.tags.length) message['o:tag'] = params.tags;
+    // Off unless asked for, whatever the domain's own setting says, so an
+    // email a person writes is never tracked.
+    message['o:tracking-opens'] = params.trackOpens ? 'yes' : 'no';
 
     let mailgunId: string | null = null;
     try {
@@ -292,6 +297,8 @@ export class MailerService {
     listUnsubscribeUrl?: string;
     sentByUserId?: string | null;
     brand?: Brand;
+    /** Track opens: drip emails only. */
+    trackOpens?: boolean;
   }): Promise<{ mailgunId: string | null }> {
     const identity = this.brandConfig(params.brand);
     const { bodyText, bodyHtml } = this.wrapEmailBody(
@@ -313,6 +320,7 @@ export class MailerService {
       sentByUserId: params.sentByUserId ?? null,
       tags: ['deals-outreach'],
       domain: identity.domain,
+      trackOpens: !!params.trackOpens,
     });
   }
 

@@ -453,10 +453,82 @@ export class CampaignsService {
       stepSentMap[s.stepId] = s._count;
     }
 
+    const stepFunnel = await this.stepFunnel(id, campaign.steps);
+
     return {
       ...campaign,
       enrollmentStats: stats,
       stepSentMap,
+      stepFunnel,
     };
+  }
+
+  /**
+   * Per step: sent, delivered, opened (email only), failed, and replied,
+   * which counts the people whose last message before they answered was this
+   * step. Email delivery comes from Mailgun's event webhook; text delivery
+   * from Twilio's status callback, through the message id on the send log.
+   * Sends from before the step log kept those ids show as sent only.
+   */
+  async stepFunnel(campaignId: string, steps: { id: string; stepOrder: number; channel: string }[]) {
+    const logs = await this.prisma.campaignMessageLog.findMany({
+      where: { enrollment: { campaignId }, status: 'SENT', stepId: { not: null } },
+      select: { stepId: true, channel: true, externalId: true },
+    });
+    const emailIds = logs.filter((l) => l.channel === 'EMAIL' && l.externalId).map((l) => l.externalId as string);
+    const textIds = logs.filter((l) => l.channel === 'TEXT' && l.externalId).map((l) => l.externalId as string);
+    const [emails, texts, replied] = await Promise.all([
+      emailIds.length
+        ? this.prisma.email.findMany({
+            where: { mailgunMessageId: { in: emailIds } },
+            select: { mailgunMessageId: true, deliveredAt: true, openedAt: true, failedAt: true },
+          })
+        : Promise.resolve([] as any[]),
+      textIds.length
+        ? this.prisma.message.findMany({ where: { id: { in: textIds } }, select: { id: true, status: true, deliveredAt: true } })
+        : Promise.resolve([] as any[]),
+      this.prisma.campaignEnrollment.groupBy({
+        by: ['currentStepOrder'],
+        where: { campaignId, status: 'REPLIED' },
+        _count: true,
+      }),
+    ]);
+    const emailBy = new Map(emails.map((e: any) => [e.mailgunMessageId, e]));
+    const textBy = new Map(texts.map((m: any) => [m.id, m]));
+    const repliedAt = new Map(replied.map((r) => [r.currentStepOrder, r._count]));
+
+    const out: Record<string, { sent: number; tracked: number; delivered: number; opened: number | null; failed: number; replied: number }> = {};
+    for (const step of steps) {
+      out[step.id] = {
+        sent: 0,
+        tracked: 0,
+        delivered: 0,
+        opened: step.channel === 'EMAIL' ? 0 : null,
+        failed: 0,
+        replied: repliedAt.get(step.stepOrder) || 0,
+      };
+    }
+    for (const l of logs) {
+      const row = l.stepId ? out[l.stepId] : undefined;
+      if (!row) continue;
+      row.sent += 1;
+      if (!l.externalId) continue;
+      if (l.channel === 'EMAIL') {
+        const e: any = emailBy.get(l.externalId);
+        if (!e) continue;
+        row.tracked += 1;
+        if (e.deliveredAt) row.delivered += 1;
+        if (e.openedAt && row.opened !== null) row.opened += 1;
+        if (e.failedAt) row.failed += 1;
+      } else {
+        const m: any = textBy.get(l.externalId);
+        if (!m) continue;
+        row.tracked += 1;
+        const st = String(m.status || '').toUpperCase();
+        if (m.deliveredAt || st === 'DELIVERED') row.delivered += 1;
+        if (st === 'FAILED' || st === 'UNDELIVERED') row.failed += 1;
+      }
+    }
+    return out;
   }
 }
