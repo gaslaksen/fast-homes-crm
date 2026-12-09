@@ -20,6 +20,7 @@ import {
   SurplusFundLocation,
 } from '@fast-homes/shared';
 import { SurplusService } from './surplus.service';
+import { FEED_COUNTIES_ENV, feedIsPaid, paidFeedSet, unknownFeedNames } from './surplus-feeds.util';
 import { CitrusTaxSmartAdapter, DuvalTaxDeedAdapter, HernandoTaxSmartAdapter } from './pioneer-taxsmart.adapter';
 import { CharlotteTaxDeedAdapter } from './charlotte-taxdeed.adapter';
 import {
@@ -330,6 +331,9 @@ export class SurplusIngestService {
     private progress?: SurplusProgressService,
   ) {}
 
+  /** The SURPLUS_FEED_COUNTIES value last checked for typos, so it warns once. */
+  private feedWarned: string | undefined = '\u0000';
+
   /** Every adapter wired up, all weekly: Lee, Polk, Brevard, Pinellas, Sarasota, Lake, Alachua, Santa Rosa and Flagler (RealTDM); Duval, Citrus and Hernando (Pioneer TaxSmart); Charlotte (the clerk's own app). */
   adapters(): SurplusSourceAdapter[] {
     const all: (SurplusSourceAdapter | undefined)[] = [
@@ -347,7 +351,17 @@ export class SurplusIngestService {
       this.hernando,
       this.charlotte,
     ];
-    return all.filter((a): a is SurplusSourceAdapter => !!a);
+    const wired = all.filter((a): a is SurplusSourceAdapter => !!a);
+    // Only the counties this copy pays for (SURPLUS_FEED_COUNTIES). The
+    // weekly pull, a manual pull and the feed strip all go through here.
+    const raw = process.env[FEED_COUNTIES_ENV];
+    if (raw !== this.feedWarned) {
+      this.feedWarned = raw;
+      const unknown = unknownFeedNames(raw, wired);
+      if (unknown.length) this.logger.warn(`${FEED_COUNTIES_ENV} names counties Dealcore cannot pull: ${unknown.join(', ')}`);
+    }
+    const paid = paidFeedSet(raw);
+    return wired.filter((a) => feedIsPaid(a, paid));
   }
 
   adapterFor(key: string): SurplusSourceAdapter | undefined {
