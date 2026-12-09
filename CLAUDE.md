@@ -55,6 +55,18 @@ Turborepo.
 - Work on a branch, open a PR against `master`, get it reviewed, then merge.
   Never push directly to `master`.
 
+## Customer copies
+
+- Each paying surplus customer runs its own copy of Dealcore (owner,
+  2026-12-09): its own Railway project, database, Redis and Vercel app, set
+  up from `apps/api/scripts/customer-setup/` (README, `setup.ts`,
+  `check.ts`). Every merge to `master` deploys to every copy, so a migration
+  reaches all of them.
+- A copy pulls only the county feeds it pays for:
+  `SURPLUS_FEED_COUNTIES` on its Railway service. Unset means every county,
+  which is only right for the owner's own copy. Never hard-code Quick Cash,
+  D.I.G. Deeper, their numbers or domains: a customer copy has none of them.
+
 ## Local development
 
 ```bash

@@ -1,0 +1,27 @@
+{
+  "company": {
+    "legalName": "Example Recovery LLC",
+    "shortName": "Example Recovery",
+    "phone": "(555) 010-2000",
+    "website": "examplerecovery.com",
+    "websiteUrl": "https://examplerecovery.com",
+    "address": "100 Main St, Suite 200, Tampa, Florida 33602",
+    "aiPersonaName": "Ava",
+    "senderIdText": "Example Recovery LLC",
+    "emailDomain": "mail.examplerecovery.com",
+    "emailFromAddress": "team@examplerecovery.com",
+    "emailFromName": "Example Recovery",
+    "filingUrl": "https://search.sunbiz.org/example",
+    "onePagerUrl": "https://examplerecovery.com/about.pdf"
+  },
+  "owner": {
+    "email": "owner@examplerecovery.com",
+    "firstName": "Pat",
+    "lastName": "Lee",
+    "tempPassword": "change-me-on-first-sign-in"
+  },
+  "modules": ["SURPLUS_FUNDS"],
+  "counties": ["Lee", "Polk"],
+  "phoneNumbers": [{ "number": "(555) 010-2000", "label": "Main", "isDefault": true }],
+  "seats": 3
+}
