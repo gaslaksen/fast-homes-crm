@@ -37,6 +37,7 @@ import {
   heirTextNumber,
   knownEmails,
 } from './campaign-recipient';
+import { EnrollmentStatus } from '@prisma/client';
 
 /** ", for Ricardo Berrios" when the enrollment is a person on the case. */
 /** Send now never goes sooner than this after the row's last send. */
@@ -722,15 +723,16 @@ export class CampaignEnrollmentService {
   }
 
   async handleReply(leadId: string) {
-    const activeEnrollments = await this.prisma.campaignEnrollment.findMany({
-      where: { leadId, status: 'ACTIVE' },
-    });
+    // Paused ones too: a paused drip resumed later used to message somebody
+    // who had already answered (Road to January 4A).
+    const where = { leadId, status: { in: ['ACTIVE', 'PAUSED'] as EnrollmentStatus[] } };
+    const activeEnrollments = await this.prisma.campaignEnrollment.findMany({ where });
 
     if (activeEnrollments.length === 0) return;
 
     await this.prisma.campaignEnrollment.updateMany({
-      where: { leadId, status: 'ACTIVE' },
-      data: { status: 'REPLIED' },
+      where,
+      data: { status: 'REPLIED', nextSendAt: null, waitReason: null },
     });
 
     this.logger.log(

@@ -13,7 +13,51 @@ function phoneLabel(raw?: string | null): string {
   return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : raw || '';
 }
 
-function StepFunnel({ steps, stepSentMap }: { steps: any[]; stepSentMap: Record<string, number> }) {
+/** One step's numbers from the API's stepFunnel. */
+interface StepNumbers {
+  sent: number;
+  /** Sends whose delivery is known: emails Mailgun reported, texts Twilio did. */
+  tracked: number;
+  delivered: number;
+  /** Null on a text step: only emails carry opens. */
+  opened: number | null;
+  failed: number;
+  replied: number;
+}
+
+const pctOf = (n: number, of: number) => (of > 0 ? `${Math.round((n / of) * 100)}%` : '');
+
+/** Delivered, opened, failed and replied under a step's bar. */
+function StepOutcome({ n }: { n?: StepNumbers }) {
+  if (!n || n.sent === 0) return null;
+  const bits: string[] = [];
+  if (n.tracked > 0) {
+    bits.push(`${n.delivered} delivered (${pctOf(n.delivered, n.tracked)})`);
+    if (n.opened !== null) bits.push(`${n.opened} opened (${pctOf(n.opened, n.tracked)})`);
+    if (n.failed) bits.push(`${n.failed} failed`);
+  } else {
+    bits.push('delivery not reported yet');
+  }
+  bits.push(`${n.replied} replied (${pctOf(n.replied, n.sent)})`);
+  return (
+    <div
+      className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5"
+      title="Delivered and opened count the sends whose outcome is known. Opens are a rough signal: Apple Mail opens every email. Replied counts people whose last message before answering was this step."
+    >
+      {bits.join(' \u00b7 ')}
+    </div>
+  );
+}
+
+function StepFunnel({
+  steps,
+  stepSentMap,
+  stepFunnel = {},
+}: {
+  steps: any[];
+  stepSentMap: Record<string, number>;
+  stepFunnel?: Record<string, StepNumbers>;
+}) {
   const [expanded, setExpanded] = useState(false);
 
   const { shown, hiddenZeroCount, maxSent } = useMemo(() => {
@@ -58,6 +102,7 @@ function StepFunnel({ steps, stepSentMap }: { steps: any[]; stepSentMap: Record<
                       style={{ width: `${pct}%` }}
                     />
                   </div>
+                  <StepOutcome n={stepFunnel[step.id]} />
                 </div>
                 <div className="w-24 text-xs text-gray-500 dark:text-gray-400">
                   {sent} sent · {step.channel === 'TEXT' ? '📱' : '✉️'}{' '}
@@ -392,7 +437,7 @@ export default function CampaignDetailPage() {
           ))}
         </div>
 
-        <StepFunnel steps={campaign.steps || []} stepSentMap={campaign.stepSentMap || {}} />
+        <StepFunnel steps={campaign.steps || []} stepSentMap={campaign.stepSentMap || {}} stepFunnel={campaign.stepFunnel || {}} />
 
         {/* Enroll a lead */}
         <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 p-5 mb-6">

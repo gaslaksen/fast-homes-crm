@@ -1962,6 +1962,16 @@ model Email {
   bodyText    String   @db.Text
   sentByUserId String?  // user who sent an outbound email; null = AI/system/inbound
   sentAt      DateTime
+  /// From Mailgun's event webhook (/webhooks/mailgun/events). Opens are
+  /// tracked on drip emails only, and Apple Mail opens every email itself,
+  /// so an open is a rough signal.
+  deliveredAt  DateTime?
+  openedAt     DateTime?
+  /// A permanent failure (the address does not exist, the inbox refuses).
+  failedAt     DateTime?
+  failReason   String?
+  /// The recipient marked it as spam. They are opted out.
+  complainedAt DateTime?
   createdAt   DateTime @default(now())
 
   @@index([heirId])

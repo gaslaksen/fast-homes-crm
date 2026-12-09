@@ -25,6 +25,7 @@ const EXPECTED_PUBLIC = [
   // Other providers and lead vendors
   'POST /calls/vapi-webhook',
   'POST /webhooks/mailgun/inbound',
+  'POST /webhooks/mailgun/events',
   'POST /webhooks/propertyleads',
   'POST /webhooks/google-ads',
   'POST /webhooks/leadhouse',

@@ -1,6 +1,7 @@
-import { Controller, Post, Body, Query, Req, Res, HttpCode, Logger, UseInterceptors } from '@nestjs/common';
+import { Controller, Post, Body, Query, Req, Res, HttpCode, HttpException, Logger, Optional, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
+import { EmailEventsService, readEmailEvent } from './email-events.service';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { Request, Response } from 'express';
@@ -36,6 +37,8 @@ export class WebhooksController {
     private investorFuseService: InvestorFuseService,
     private leadPhones: LeadPhonesService,
     private config: ConfigService,
+    /** Mailgun's delivered, opened, bounced and spam events (drip stats). */
+    @Optional() private emailEvents?: EmailEventsService,
   ) {}
 
   /**
@@ -81,6 +84,27 @@ export class WebhooksController {
   /**
    * Verify Mailgun's webhook signature: HMAC-SHA256(signing_key, timestamp+token).
    */
+  /**
+   * Mailgun's event webhook: delivered, opened, permanently failed and
+   * complained, for each email we sent. Add it in Mailgun under Sending >
+   * Webhooks for every sending domain, pointed at
+   * https://api.mydealcore.com/webhooks/mailgun/events. Mailgun signs these
+   * with the same signing key as inbound mail, inside a "signature" object.
+   */
+  @Public()
+  @Post('mailgun/events')
+  @HttpCode(200)
+  async handleMailgunEvent(@Body() body: any) {
+    if (!this.verifyMailgunSignature(body?.signature || {})) {
+      this.logger.warn('Mailgun event: signature verification failed');
+      // 406 tells Mailgun not to retry a request it will never get right.
+      throw new HttpException('invalid signature', 406);
+    }
+    const event = readEmailEvent(body);
+    if (!event || !this.emailEvents) return { ignored: true };
+    return this.emailEvents.apply(event);
+  }
+
   private verifyMailgunSignature(body: any): boolean {
     const signingKey = this.config.get<string>('MAILGUN_SIGNING_KEY');
     if (!signingKey) {

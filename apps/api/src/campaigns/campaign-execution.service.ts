@@ -748,8 +748,9 @@ export class CampaignExecutionService implements OnModuleInit {
       return this.sendWithRetry(enrollment, currentStep, async () => {
         // The person's own number, on the claim's thread. sendMessage checks it
         // is one this lead holds and refuses a flagged one.
-        await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to, 'drip');
-        return undefined;
+        const sent: any = await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to, 'drip');
+        // The message id ties the step to Twilio's delivery status (drip stats).
+        return sent?.id || undefined;
       });
     }
 
@@ -782,7 +783,8 @@ export class CampaignExecutionService implements OnModuleInit {
         if (result === null) {
           throw new Error('throttled — another outbound was sent <5 min ago');
         }
-        return undefined;
+        // The message id ties the step to Twilio's delivery status (drip stats).
+        return (result as any)?.id || undefined;
       });
     }
 
@@ -851,6 +853,8 @@ export class CampaignExecutionService implements OnModuleInit {
           leadId: lead.id,
           listUnsubscribeUrl: unsubUrl,
           brand,
+          // Owner, 2026-12-09: opens are tracked on drip emails only.
+          trackOpens: true,
         });
         // MailerService persists the Email row but does not touch the lead;
         // record the EMAIL_SENT touch here to keep pipeline tracking accurate.
