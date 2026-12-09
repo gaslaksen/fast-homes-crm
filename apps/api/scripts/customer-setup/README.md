@@ -10,7 +10,7 @@ monthly caps, and the Railway and Vercel steps done by hand from this list.
 Price sheet, for the order form: platform $199 a month with 3 seats; $49 a
 month per county feed or $399 for every Florida county covered; extra seat
 $59; the first pilot 50% off for 3 months. The customer pays its own IDI,
-Twilio and Mailgun.
+Twilio and Mailgun. Billing runs from the Stripe dashboard (step 9).
 
 Allow a day of your time, plus 1 to 3 weeks of waiting on their texting
 registration (step 3), so start that first.
@@ -142,12 +142,88 @@ off. It writes nothing.
 - Walk them through Settings > Companies (texting sender name, AI name,
   packet links) and their IDI batch.
 
+## 9. Billing in the Stripe dashboard
+
+Owner's decision (2026-12-09): pilots are billed from the Stripe dashboard,
+with no billing code in Dealcore yet. Stripe was picked as the cheapest for
+monthly US business bills: about 1.5% paid by bank transfer (ACH, 0.8% capped
+at $5, plus 0.7% for Stripe Billing), against 5% + 50 cents at Paddle or
+Lemon Squeezy, whose sales tax handling Florida SaaS does not need. Build the
+code (Stripe updating seats and counties itself, an account going read-only
+when a payment lapses) at about five customers or with self-serve signup.
+
+### Once, in your Stripe account
+
+1. Business details, bank account for payouts, and statement descriptor
+   (`DEALCORE`) under Settings.
+2. Settings > Payment methods: turn on **ACH Direct Debit** (cheapest for a
+   monthly business bill) and cards.
+3. Product catalog: create one product, **Dealcore**, with four monthly
+   prices in USD:
+
+   | Price name | Amount | How it is used |
+   |---|---|---|
+   | Platform, 3 seats | $199 a month | One per customer |
+   | County feed | $49 a month, per unit | Quantity = counties they pay for |
+   | All Florida counties | $399 a month | Instead of county feeds; cheaper from 9 counties up (9 x $49 = $441) |
+   | Extra seat | $59 a month, per unit | Quantity = seats beyond 3 |
+
+4. Coupons: create **PILOT50**, 50% off, duration *repeating* for 3 months.
+   It applies to the whole subscription and drops off by itself.
+5. Settings > Billing > Customer portal: turn it on so customers can update
+   their payment method and download invoices. Turn **off** their ability to
+   change plans or quantities: counties and seats change only through you,
+   because the county list in Railway has to change with them.
+6. Settings > Billing > Subscriptions and emails: turn on Smart Retries and
+   the emails for failed payments and expiring cards.
+7. Stripe Tax: leave off. The sources checked say Florida does not tax SaaS;
+   have your accountant confirm, especially for the county data feeds, and
+   before selling outside Florida.
+
+### For each new customer
+
+1. Customers > Add customer: their legal business name, billing email and
+   address.
+2. On the customer, Create subscription:
+   - Platform, 3 seats, quantity 1.
+   - Either County feed with quantity = the number of counties in their
+     `SURPLUS_FEED_COUNTIES`, or All Florida counties, quantity 1.
+   - Extra seat, quantity = seats beyond 3 (leave off if none).
+   - Coupon PILOT50 for the first pilot.
+   - Payment: **Email invoice to the customer** with payment due in 7 days
+     (they pay by ACH or card from Stripe's hosted page), or *Automatically
+     charge* once they have saved a bank account. Start date: the day their
+     copy is handed over.
+3. In the subscription's metadata, add `county_feeds` with the same list as
+   their `SURPLUS_FEED_COUNTIES`, so the two can be compared at a glance.
+4. Send them the customer portal link (Settings > Billing > Customer portal >
+   copy link) for payment details and invoices.
+
+### When something changes
+
+- **A county added or dropped:** change the County feed quantity on their
+  Stripe subscription (Stripe prorates it), update the `county_feeds`
+  metadata, then edit `SURPLUS_FEED_COUNTIES` on their Railway API service
+  and redeploy. Always both, the same day.
+- **Seats:** change the Extra seat quantity, then raise their seat limit. Their
+  copy has one account, so in their Postgres (Railway's Data tab, or `psql`
+  with their database URL):
+  `UPDATE "organizations" SET "maxUsers" = <seats>;`
+- **A failed payment:** Stripe retries and emails them. If it is still unpaid
+  after the retries, talk to them first; to stop their service, set
+  `SURPLUS_FEED_COUNTIES="none"` (pulls stop, their data stays) rather than
+  deleting anything.
+- **Cancelling:** cancel the subscription at period end, set
+  `SURPLUS_FEED_COUNTIES="none"`, and agree how long their copy stays up for
+  them to export their data before you shut the Railway project down.
+
 ## Later changes
 
-- **A county added or dropped:** edit `SURPLUS_FEED_COUNTIES` on their API
-  service and redeploy. The board's feed strip follows it.
-- **More seats:** raise the account's seat limit (`organizations.maxUsers`)
-  until billing (3.4) does it.
+- **A county added or dropped:** change their Stripe subscription first (step
+  9), then edit `SURPLUS_FEED_COUNTIES` on their API service and redeploy. The
+  board's feed strip follows it.
+- **More seats:** raise the Extra seat quantity in Stripe and the account's
+  seat limit (`organizations.maxUsers`), as in step 9.
 - **AI costs:** the notice reader and obituary search are capped by the
   monthly budgets in their variables. AI texting has no cap of its own yet;
   watch it in the Anthropic console.
