@@ -17,6 +17,7 @@ import * as jwt from 'jsonwebtoken';
 import { CampaignsService } from './campaigns.service';
 import { CampaignEnrollmentService } from './campaign-enrollment.service';
 import { CampaignAiService } from './campaign-ai.service';
+import { assertMergeFields } from './campaign-merge-fields.util';
 import { Audited, count, idsFromBody } from '../audit/audited.decorator';
 import type { PrismaService } from '../prisma/prisma.service';
 
@@ -134,6 +135,9 @@ export class CampaignsController {
   ) {
     const { organizationId } = this.decodeToken(authHeader);
     const owned = await this.campaignsService.assertOwned(id, organizationId);
+    // Refuse a bad merge field here too, so the builder says so before it
+    // asks about the schedule, not after.
+    if (Array.isArray(body?.steps)) assertMergeFields(body.steps);
     return this.enrollmentService.previewEdit(id, body ?? {}, owned.isActive);
   }
 

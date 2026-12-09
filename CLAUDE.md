@@ -200,6 +200,12 @@ Surplus funds (Florida overages):
 - Claude web searches (social profiles, obituaries) run only when a person
   clicks for them, never on a pull or cron. Obituary search costs money and is
   capped by `OBITUARY_MONTHLY_BUDGET`. Bots never send social messages.
+- Drip wording never promises funds, never states an amount, and never says
+  or hints where the money is held (no county, clerk or deadline countdown).
+  Telling them lets the claimant file without us. Never add a drip merge
+  field for the amount, a share, the county or days left. A save refuses any
+  merge field not in `DRIP_MERGE_FIELDS`
+  (`apps/api/src/campaigns/campaign-merge-fields.util.ts`).
 - Drips enroll per person (`CampaignEnrollment.heirId`, null means the
   claimant). A reply from anyone on the case stops every drip on it; STOP opts
   out only that person. Any new send or opt-out path must handle heir
