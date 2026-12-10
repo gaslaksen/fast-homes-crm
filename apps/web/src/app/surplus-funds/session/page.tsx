@@ -70,6 +70,30 @@ interface Scripts {
 }
 
 const SIZES = [10, 25, 40];
+
+/** GET /surplus/call-stats `best`: the two-hour block, Eastern, that reaches people most often. */
+interface BestWindow {
+  label: string;
+  day?: string;
+  fromHour?: number;
+  calls: number;
+  connected: number;
+  rate: number;
+}
+
+/** True while the clock in Eastern time is inside the best window. Calls are bucketed in Eastern on the API. */
+function isBestWindowNow(best: BestWindow, now: Date = new Date()): boolean {
+  if (!best.day || best.fromHour == null) return false;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    hour: 'numeric',
+    hour12: false,
+  }).formatToParts(now);
+  const day = parts.find((p) => p.type === 'weekday')?.value;
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+  return day === best.day && hour >= best.fromHour && hour < best.fromHour + 2;
+}
 const SIZE_KEY = 'surplus.session.size';
 
 /**
@@ -96,6 +120,23 @@ function WorkToday() {
   const [scriptOpen, setScriptOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [best, setBest] = useState<BestWindow | null>(null);
+
+  // The team's best two-hour window for reaching a person, off the last 90
+  // days of calls. The same figure as the board's Status menu; it shows only
+  // once enough calls stand behind it. A failure just leaves the line off.
+  useEffect(() => {
+    let cancelled = false;
+    surplusAPI
+      .callStats()
+      .then((r) => {
+        if (!cancelled) setBest(r.data?.best ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -278,6 +319,14 @@ function WorkToday() {
             <div style={{ marginTop: 8, height: 8, borderRadius: 4, background: 'var(--border)', overflow: 'hidden' }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? 'var(--mint)' : 'var(--teal, #0f766e)' }} />
             </div>
+          </div>
+        )}
+
+        {best && (
+          <div style={{ marginTop: 10, fontSize: 13, color: 'var(--dim)' }}>
+            Best time to call so far: <b style={{ color: 'var(--text)' }}>{best.label}</b> Eastern, {best.connected} of {best.calls} calls
+            reached a person.
+            {isBestWindowNow(best) && <b style={{ color: 'var(--mint)' }}> That is now.</b>}
           </div>
         )}
 
