@@ -2465,7 +2465,7 @@ export class SurplusService {
     // these are one toggle away. The notice is the clock; the sale stands in
     // where no notice has been read, the same fallback the trace gate uses, and
     // a claim with neither date stays visible because unknown is not early.
-    // The Letters view: day 50 to day 150 after the SALE, whatever the early
+    // The Letters view: day 50 to day 330 after the SALE, whatever the early
     // toggle and the age menu say. A window a day wider each side in SQL;
     // the exact days are checked on the row, by the same day math the board
     // shows.
@@ -2858,7 +2858,7 @@ export class SurplusService {
       tierA: props.filter((p: any) => p.tier === SurplusTier.A).length,
       /**
        * The Letters tab and its two chips, counted as the list counts them:
-       * A or B Tier, day 50 to 150 after the sale, retired cases out.
+       * A or B Tier, day 50 to 330 after the sale, retired cases out.
        */
       letters: (() => {
         const inView = props.filter(

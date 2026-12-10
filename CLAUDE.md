@@ -179,9 +179,11 @@ Surplus funds (Florida overages):
   sale date when no notice has been read). Anything that spends money or puts a
   claim in front of the team respects it (`SURPLUS_EARLY_DAYS`). One owner
   exception, for letters only: the board's Letters tab shows A and B Tier
-  cases from day 50 to day 110 after the SALE so letters go out early
-  (`apps/api/src/surplus/surplus-letters.util.ts`). Calling still waits for
-  the workable window.
+  cases from day 50 to day 330 after the SALE so letters go out early and
+  keep going out (`apps/api/src/surplus/surplus-letters.util.ts`, widened
+  from 110 to 150 on 2026-12-08 and to 330 on 2026-12-09). The tab does not
+  filter on a living claimant or a verified address; the team checks those.
+  Calling still waits for the workable window.
 - Every paid lookup goes through one gate, `traceCriteria` in
   `apps/api/src/surplus/surplus-skiptrace.util.ts`. No lookup when someone
   else's claim is pending, the claim is assigned or paid out, the notice is

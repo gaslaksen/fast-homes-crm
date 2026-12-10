@@ -133,7 +133,7 @@ export interface SurplusListFilters {
   /** Only claimants due their next letter under their cadence. */
   letterDue?: boolean;
   /**
-   * The Letters view: A and B Tier only, day 50 to day 150 after the sale,
+   * The Letters view: A and B Tier only, day 50 to day 330 after the sale,
    * oldest sale first, one page. Ignores the queue, the early toggle and the
    * age menu, which would otherwise hide most of it.
    */

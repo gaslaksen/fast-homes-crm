@@ -550,7 +550,7 @@ function YesNo({ yes, partial, title }: { yes: boolean; partial?: string; title?
 }
 
 /**
- * The Letters view's table: A and B Tier cases between day 50 and day 150
+ * The Letters view's table: A and B Tier cases between day 50 and day 330
  * after the sale. A property with several claimants says how many of them a
  * column is true for, since each claimant gets their own letter.
  */
@@ -1053,7 +1053,7 @@ export default function SurplusFundsPage() {
   /** The A Tier / B Tier button: the docket review rating. */
   const [ratingQ, setRatingQ] = useState<string | null>(null);
   /**
-   * The Letters tab: A and B Tier between day 50 and day 150 after the sale,
+   * The Letters tab: A and B Tier between day 50 and day 330 after the sale,
    * every one on a single page. Its own view rather than a queue, so Reset,
    * the early toggle and paging leave it alone, and remembered in the
    * browser so it is still open after a reload.
