@@ -769,6 +769,11 @@ button.dc-menu-item:hover:not(:disabled), a.dc-menu-item:hover { background: var
 button.dc-menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
 label.dc-menu-item { font-weight: 500; color: var(--dim); font-size: 12px; cursor: default; }
 label.dc-menu-item select.dc-in { width: auto; padding: 5px 8px; font-size: 12.5px; }
+.dc-menu-head {
+  padding: 8px 10px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--faint);
+}
+.dc-menu-head:first-child { padding-top: 4px; }
 
 .dc-btn.on { border-color: var(--mint); color: var(--mint); background: var(--mintGhost); }
 .dc-count {

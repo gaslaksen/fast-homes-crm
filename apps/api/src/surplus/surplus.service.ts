@@ -2307,6 +2307,9 @@ export class SurplusService {
       best: best
         ? {
             label: `${best.day} ${clock(best.fromHour)} to ${clock(best.fromHour + 2)}`,
+            /** Eastern weekday ('Tue') and first hour of the two-hour block, so a page can say "that is now". */
+            day: best.day,
+            fromHour: best.fromHour,
             calls: best.calls,
             connected: best.connected,
             rate: best.connected / best.calls,

@@ -65,6 +65,38 @@ const ICON = {
       <path d="M12 7v10M14.5 9.5a2.5 2.5 0 00-5 .6c0 2.6 5 1.6 5 4.2a2.5 2.5 0 01-5 .3" />
     </svg>
   ),
+  workToday: (
+    <svg className={iconClass} {...strokeProps}>
+      <path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2" />
+    </svg>
+  ),
+  printRun: (
+    <svg className={iconClass} {...strokeProps}>
+      <path d="M3 7l9 6 9-6M5 5h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z" />
+    </svg>
+  ),
+  outreach: (
+    <svg className={iconClass} {...strokeProps}>
+      <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />
+    </svg>
+  ),
+  prune: (
+    <svg className={iconClass} {...strokeProps}>
+      <circle cx="6" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12" />
+    </svg>
+  ),
+  ratings: (
+    <svg className={iconClass} {...strokeProps}>
+      <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z" />
+    </svg>
+  ),
+  references: (
+    <svg className={iconClass} {...strokeProps}>
+      <path d="M9 12l2 2 4-4M12 3l7 4v5c0 4.5-3 8-7 9-4-1-7-4.5-7-9V7l7-4z" />
+    </svg>
+  ),
   dealSearch: (
     <svg className={iconClass} {...strokeProps}>
       <circle cx="11" cy="11" r="7" />
@@ -135,6 +167,19 @@ function buildNavGroups(badges: { needsReply: number; newLeads: number }): NavGr
         { label: 'Surplus Funds', href: '/surplus-funds', icon: ICON.surplus, module: 'SURPLUS_FUNDS' },
       ],
     },
+    // The surplus pages people go to, out of the board's old More menu. The
+    // board keeps an Actions menu for what works on its current filters.
+    {
+      label: 'Surplus work',
+      items: [
+        { label: 'Work today', href: '/surplus-funds/session', icon: ICON.workToday, module: 'SURPLUS_FUNDS' },
+        { label: 'Print run', href: '/surplus-funds/print-run', icon: ICON.printRun, module: 'SURPLUS_FUNDS' },
+        { label: 'Outreach list', href: '/surplus-funds/outreach', icon: ICON.outreach, module: 'SURPLUS_FUNDS' },
+        { label: 'Weekly prune', href: '/surplus-funds/prune', icon: ICON.prune, module: 'SURPLUS_FUNDS' },
+        { label: 'A/B ratings', href: '/surplus-funds/ratings', icon: ICON.ratings, module: 'SURPLUS_FUNDS' },
+        { label: 'References', href: '/surplus-funds/references', icon: ICON.references, module: 'SURPLUS_FUNDS' },
+      ],
+    },
     {
       label: 'Acquisition',
       items: [
@@ -151,6 +196,19 @@ function buildNavGroups(badges: { needsReply: number; newLeads: number }): NavGr
       ],
     },
   ];
+}
+
+/**
+ * The nav link the page belongs to: the longest href that is the path or a
+ * parent of it. /surplus-funds/session lights Work today, not Surplus Funds.
+ */
+export function longestMatch(pathname: string, hrefs: string[]): string | null {
+  let best: string | null = null;
+  for (const h of hrefs) {
+    const hit = h === '/dashboard' ? pathname === h : pathname === h || pathname.startsWith(`${h}/`);
+    if (hit && (!best || h.length > best.length)) best = h;
+  }
+  return best;
 }
 
 interface SidebarProps {
@@ -170,10 +228,15 @@ export default function Sidebar({
   const mobileTransform = mobileOpen ? 'translate-x-0' : '-translate-x-full';
   const badges = useActionBadges();
   const { shows } = useCompanies();
-  useFollowPath(usePathname());
+  const pathname = usePathname();
+  useFollowPath(pathname);
   const navGroups = buildNavGroups(badges)
     .map((g) => ({ ...g, items: g.items.filter((i) => !i.module || shows(i.module)) }))
     .filter((g) => g.items.length > 0);
+  const activeHref = longestMatch(
+    pathname,
+    navGroups.flatMap((g) => g.items.map((i) => i.href)),
+  );
 
   return (
     <aside
@@ -216,6 +279,7 @@ export default function Sidebar({
                 badge={item.badge}
                 collapsed={collapsed}
                 onNavigate={onCloseMobile}
+                active={item.href === activeHref}
               />
             ))}
           </SidebarNavSection>

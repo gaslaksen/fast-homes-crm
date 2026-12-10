@@ -11,6 +11,12 @@ interface SidebarNavItemProps {
   badge?: number;
   collapsed: boolean;
   onNavigate?: () => void;
+  /**
+   * Set by the sidebar, which knows every link: only the longest matching
+   * link lights up, so Work today does not also light Surplus Funds.
+   * Omitted, the item works it out from the path on its own.
+   */
+  active?: boolean;
 }
 
 export default function SidebarNavItem({
@@ -20,10 +26,11 @@ export default function SidebarNavItem({
   badge,
   collapsed,
   onNavigate,
+  active: activeProp,
 }: SidebarNavItemProps) {
   const pathname = usePathname();
   const active =
-    href === '/dashboard' ? pathname === '/dashboard' : pathname.startsWith(href);
+    activeProp ?? (href === '/dashboard' ? pathname === '/dashboard' : pathname.startsWith(href));
 
   const base =
     'relative flex items-center rounded-md text-sm font-medium transition-colors group';

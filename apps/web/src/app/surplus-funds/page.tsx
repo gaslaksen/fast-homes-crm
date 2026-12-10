@@ -14,9 +14,13 @@ import type { PipelineColumn, PipelineStage } from '@/components/pipelines/Pipel
 import { authAPI, surplusAPI } from '@/lib/api';
 import { isRealPropertyAddress } from '@/lib/surplus-address';
 import { dueLabel, isOverdue } from '@/lib/dates';
+import { useMenuDismiss } from '@/lib/use-menu-dismiss';
 import { SURPLUS_DEAD_REASONS } from '@/lib/surplus-dead';
 import { LETTERS_CALL_DAY, LETTERS_FROM_DAY, LETTERS_TO_DAY, letterDayLabel } from '@/lib/letter-day';
 import '@/components/pipelines/pipeline-board.css';
+
+/** Sidebar layout: the surplus pages are in the sidebar, so the board menu keeps only actions. Same switch as AppShell. */
+const SIDEBAR_NAV = (process.env.NEXT_PUBLIC_NAV_LAYOUT || 'topbar').toLowerCase() === 'sidebar';
 import {
   CHIP,
   CLAIMANT_TYPE_LABEL,
@@ -1004,6 +1008,8 @@ export default function SurplusFundsPage() {
     }
   };
   const menuRef = useRef<HTMLDetailsElement>(null);
+  // Status and Actions close on Escape or a click outside, like any menu.
+  useMenuDismiss();
   const [chipQ, setChipQ] = useState<string | null>(null);
   /** Only the cases I own. Combines with any queue, unlike the status chips. */
   const [mineQ, setMineQ] = useState(false);
@@ -1769,9 +1775,14 @@ export default function SurplusFundsPage() {
                   More: the county pull, the import, the references. One
                   primary button remains. */}
               <StatusMenu runs={runs} sources={sources} calls={callStats} notice={noticeUsage} />
+              {/* Board actions only: each works on what the board shows now
+                  (the feed, the county and rating filters, the queue). The
+                  pages people go to sit in the sidebar's Surplus work group;
+                  with the top bar layout they are listed here as well. */}
               <details className="dc-menu" ref={menuRef}>
-                <summary className="dc-btn">More</summary>
+                <summary className="dc-btn">{SIDEBAR_NAV ? 'Actions' : 'More'}</summary>
                 <div className="dc-menu-list" onClick={() => menuRef.current?.removeAttribute('open')}>
+                  <div className="dc-menu-head">County data</div>
                   {sources.length > 1 && (
                     <label className="dc-menu-item" onClick={(e) => e.stopPropagation()}>
                       Feed to pull
@@ -1796,6 +1807,7 @@ export default function SurplusFundsPage() {
                   <button type="button" className="dc-menu-item" onClick={() => fileRef.current?.click()} disabled={busy}>
                     {busy ? 'Importing...' : 'Import county list'}
                   </button>
+                  <div className="dc-menu-head">IDI skip trace</div>
                   <button
                     type="button"
                     className="dc-menu-item"
@@ -1814,13 +1826,6 @@ export default function SurplusFundsPage() {
                   >
                     Import IDI results
                   </button>
-                  <Link
-                    className="dc-menu-item"
-                    href="/surplus-funds/ratings"
-                    title="Upload an A Tier / B Tier review sheet: Rating, County and Case number columns. Every row is matched to a case and shown before anything is written."
-                  >
-                    Import A/B ratings
-                  </Link>
                   <button
                     type="button"
                     className="dc-menu-item"
@@ -1829,6 +1834,7 @@ export default function SurplusFundsPage() {
                   >
                     IDI batches
                   </button>
+                  <div className="dc-menu-head">This view</div>
                   <Link
                     className="dc-menu-item"
                     href={
@@ -1849,30 +1855,42 @@ export default function SurplusFundsPage() {
                   >
                     Find profiles for the unreachable
                   </button>
-                  <Link
-                    className="dc-menu-item"
-                    href="/surplus-funds/session"
-                    title="The call session: the rifle list in the course's order, one case at a time, every number one click, the outcome before the next case, and today's count against the target."
-                  >
-                    Work today
-                  </Link>
-                  <Link
-                    className="dc-menu-item"
-                    href="/surplus-funds/prune"
-                    title="Cases the course says to stop working: sixty days of full effort, past the cutoff, below the floor, closed by the docket. Pause or close them in bulk."
-                  >
-                    Weekly prune
-                  </Link>
-                  <Link
-                    className="dc-menu-item"
-                    href={`/surplus-funds/print-run${county !== 'all' ? `?county=${encodeURIComponent(county)}` : ''}`}
-                    title="Every letter due as one document: the claimant first, then the relatives, the text rotating by letter number. Print it, then one click records the run and logs the postage."
-                  >
-                    Print run{stats.letterDue ? ` (${stats.letterDue} due)` : ''}
-                  </Link>
-                  <a className="dc-menu-item" href="/surplus-funds/references">
-                    References{stats.recoveries ? ` (${stats.recoveries} paid)` : ''}
-                  </a>
+                  {!SIDEBAR_NAV && (
+                    <>
+                      <div className="dc-menu-head">Pages</div>
+                      <Link
+                        className="dc-menu-item"
+                        href="/surplus-funds/session"
+                        title="The call session: the rifle list in the course's order, one case at a time, every number one click, the outcome before the next case, and today's count against the target."
+                      >
+                        Work today
+                      </Link>
+                      <Link
+                        className="dc-menu-item"
+                        href={`/surplus-funds/print-run${county !== 'all' ? `?county=${encodeURIComponent(county)}` : ''}`}
+                        title="Every letter due as one document: the claimant first, then the relatives, the text rotating by letter number. Print it, then one click records the run and logs the postage."
+                      >
+                        Print run{stats.letterDue ? ` (${stats.letterDue} due)` : ''}
+                      </Link>
+                      <Link
+                        className="dc-menu-item"
+                        href="/surplus-funds/prune"
+                        title="Cases the course says to stop working: sixty days of full effort, past the cutoff, below the floor, closed by the docket. Pause or close them in bulk."
+                      >
+                        Weekly prune
+                      </Link>
+                      <Link
+                        className="dc-menu-item"
+                        href="/surplus-funds/ratings"
+                        title="Upload an A Tier / B Tier review sheet: Rating, County and Case number columns. Every row is matched to a case and shown before anything is written."
+                      >
+                        Import A/B ratings
+                      </Link>
+                      <a className="dc-menu-item" href="/surplus-funds/references">
+                        References{stats.recoveries ? ` (${stats.recoveries} paid)` : ''}
+                      </a>
+                    </>
+                  )}
                 </div>
               </details>
               <button className="dc-btn pri" onClick={() => setAdding(true)}>
