@@ -2,13 +2,14 @@ import { SurplusStage } from '@fast-homes/shared';
 import { easternToday, inLettersWindow, isClaimFiledStage, letterDayLabel } from './surplus-letters.util';
 
 describe('surplus letters view helpers', () => {
-  it('takes day 50 through day 150 after the sale, both ends included', () => {
+  it('takes day 50 through day 330 after the sale, both ends included', () => {
     expect(inLettersWindow(49)).toBe(false);
     expect(inLettersWindow(50)).toBe(true);
     expect(inLettersWindow(100)).toBe(true);
     expect(inLettersWindow(111)).toBe(true);
-    expect(inLettersWindow(150)).toBe(true);
-    expect(inLettersWindow(151)).toBe(false);
+    expect(inLettersWindow(151)).toBe(true);
+    expect(inLettersWindow(330)).toBe(true);
+    expect(inLettersWindow(331)).toBe(false);
     expect(inLettersWindow(null)).toBe(false);
   });
 
