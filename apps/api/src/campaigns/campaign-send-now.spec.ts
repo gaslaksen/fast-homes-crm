@@ -75,14 +75,14 @@ describe('which rows the sender takes', () => {
 });
 
 describe('why a row is waiting', () => {
-  it('says so when the email limit holds it back', async () => {
+  it('says so when a provider limit holds it back', async () => {
     const { prisma, row } = rowStore(enrollment());
     const svc = exec(prisma);
     (svc as any).dispatch = jest.fn().mockResolvedValue({
-      kind: 'DEFERRED', reason: 'email daily limit reached (90/90 in the last day)', retryAt: new Date(Date.now() + 3600e3),
+      kind: 'DEFERRED', reason: 'provider rate limit: Mailgun 429', retryAt: new Date(Date.now() + 3600e3),
     });
     await svc.executeStep(row);
-    expect(row.waitReason).toBe('Waiting: email daily limit reached (90/90 in the last day)');
+    expect(row.waitReason).toBe('Waiting: provider rate limit: Mailgun 429');
   });
 
   it('says which try failed, and why it paused after the fifth', async () => {
@@ -97,7 +97,7 @@ describe('why a row is waiting', () => {
   });
 
   it('clears the reason once the step goes out', async () => {
-    const { prisma, row } = rowStore(enrollment({ waitReason: 'Waiting: email daily limit reached' }));
+    const { prisma, row } = rowStore(enrollment({ waitReason: 'Waiting: provider rate limit: Mailgun 429' }));
     const svc = exec(prisma);
     (svc as any).dispatch = jest.fn().mockResolvedValue({ kind: 'SENT', externalId: 'mg1' });
     await svc.executeStep(row);
@@ -111,44 +111,6 @@ describe('why a row is waiting', () => {
     (svc as any).dispatch = jest.fn().mockResolvedValue({ kind: 'RETRY', reason: 'x' });
     await svc.executeStep(row);
     expect(prisma.campaignMessageLog.count.mock.calls[0][0].where.sentAt).toEqual({ gte: NOW });
-  });
-});
-
-describe('email limit in a full run', () => {
-  function throttled() {
-    const prisma: any = {
-      email: {
-        count: jest.fn(async () => 90),
-        findFirst: jest.fn(async () => ({ sentAt: new Date(Date.now() - 20 * 3600e3) })),
-      },
-    };
-    const config = { get: (k: string) => (k === 'EMAIL_DAILY_LIMIT' ? '90' : undefined) };
-    return { prisma, svc: exec(prisma, config) };
-  }
-
-  it('looks the limit up once per run, not twice for every row', async () => {
-    const { prisma, svc } = throttled();
-    await (svc as any).emailThrottle();
-    await (svc as any).emailThrottle();
-    await (svc as any).emailThrottle();
-    expect(prisma.email.count).toHaveBeenCalledTimes(1);
-  });
-
-  it('spreads waiting rows out instead of all due in one minute', async () => {
-    const { svc } = throttled();
-    const times = new Set<number>();
-    for (const id of ['cmx3ng0yz1alp', 'cmx3ngma01ame', 'cmx3ngr8h1amq', 'cmx3ngv9l1amy', 'cmx3nhhfb1anv']) {
-      const e = enrollment({ id, heir: null });
-      // Straight to the email branch: lead with an address, nothing held.
-      (svc as any).prisma.surplusDetail = { findUnique: jest.fn(async () => null) };
-      (svc as any).prisma.lead = {
-        findUnique: jest.fn(async () => ({ sendsHeldAt: null, doNotContact: false, sellerEmail: 'a@b.co', emails: [] })),
-      };
-      const out = await (svc as any).dispatch(e, e.lead, e.campaign.steps[0], 'Hi', 'Hi');
-      expect(out.kind).toBe('DEFERRED');
-      times.add(out.retryAt.getTime());
-    }
-    expect(times.size).toBeGreaterThan(1);
   });
 });
 
@@ -186,11 +148,11 @@ describe('Send now and Retry', () => {
   it('reports back when the row could not go yet', async () => {
     const { service, row, runNow } = svcFor(enrollment());
     runNow.mockImplementation(async () => {
-      row.waitReason = 'Waiting: email daily limit reached (90/90 in the last day)';
+      row.waitReason = 'Waiting: provider rate limit: Mailgun 429';
     });
     const res = await service.sendNow('enr1');
     expect(res.sent).toBe(false);
-    expect(res.waitReason).toMatch(/daily limit/);
+    expect(res.waitReason).toMatch(/rate limit/);
   });
 
   it.each([

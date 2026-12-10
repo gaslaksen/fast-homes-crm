@@ -10,7 +10,7 @@ import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import * as os from 'os';
 import { SendHoursService } from '../send-hours/send-hours.service';
-import { effectiveWindow, isAllowed, sendTimeFor, spreadMinutes } from '../send-hours/send-hours.util';
+import { effectiveWindow, isAllowed, sendTimeFor } from '../send-hours/send-hours.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagesService } from '../messages/messages.service';
 import { LeadsService } from '../leads/leads.service';
@@ -59,30 +59,14 @@ export const RETRY_BACKOFF_MS = 15 * 60 * 1000;
 // How often a lead with automated sends stopped is looked at again.
 const SENDS_HELD_RECHECK_MS = 60 * 60 * 1000;
 
-// Outbound email ceilings, across every campaign and sender, because Mailgun's
-// limits are per domain and everything we send shares one.
-//
-// The observed limits on a domain whose account is on probation are 100
-// requests a DAY plus a short-window recipient limit around 26. Both defaults
-// sit under those with room for the sends that never reach the Email table and
-// so cannot be counted here: the daily brief, password resets, deal packages.
-//
-// These are a courtesy pre-check, not the real defence. Mailgun counts
-// requests rather than delivered mail, so a failed send costs quota too and no
-// local count can track it exactly. The authority is Mailgun's own "try again
-// after", honoured in sendWithRetry. Raise both with EMAIL_DAILY_LIMIT /
-// EMAIL_HOURLY_LIMIT once the account is off probation.
-const DEFAULT_EMAIL_DAILY_LIMIT = 90;
-const DEFAULT_EMAIL_HOURLY_LIMIT = 20;
-
 type StepOutcome =
   | { kind: 'SENT'; externalId?: string }
   // A send that was attempted and failed. Burns one of MAX_STEP_ATTEMPTS.
   | { kind: 'RETRY'; reason: string }
   // A send deliberately not attempted yet, because sending now would break a
-  // rate limit. Distinct from RETRY on purpose: nothing failed, so it must not
-  // count against the attempt budget. Treating throttling as failure is how a
-  // lead ends up permanently PAUSED for the sin of being 81st in the hour.
+  // rule (send hours, a provider rate limit). Distinct from RETRY on purpose:
+  // nothing failed, so it must not count against the attempt budget. Treating
+  // throttling as failure is how a lead ends up permanently PAUSED.
   | { kind: 'DEFERRED'; reason: string; retryAt: Date }
   | { kind: 'SKIPPED'; reason: string }
   // The recipient cannot be reached on this channel at all (region not
@@ -172,8 +156,6 @@ export class CampaignExecutionService implements OnModuleInit {
   @Cron('*/5 * * * *')
   async processScheduledMessages() {
     const now = new Date();
-    // A fresh run looks the email ceiling up again.
-    this.emailThrottleCache = null;
     const enrollments = await this.prisma.campaignEnrollment.findMany({
       where: {
         status: 'ACTIVE',
@@ -207,12 +189,11 @@ export class CampaignExecutionService implements OnModuleInit {
   /**
    * Send now, from the row's button: run this one enrollment's current step
    * straight away instead of waiting for the cron. It goes through every
-   * check a scheduled send does (send hours, the email limits, opt-outs, a
+   * check a scheduled send does (send hours, opt-outs, a
    * file on hold), so a row that cannot go yet comes back with its reason.
    * The caller has already made it ACTIVE and due now.
    */
   async runNow(enrollmentId: string): Promise<void> {
-    this.emailThrottleCache = null;
     const enrollment = await this.prisma.campaignEnrollment.findUnique({
       where: { id: enrollmentId },
       include: ENROLLMENT_INCLUDE,
@@ -563,88 +544,6 @@ export class CampaignExecutionService implements OnModuleInit {
   }
 
   /**
-   * A DEFERRED outcome when the trailing hour is already at the email ceiling,
-   * or null when there is room to send.
-   *
-   * The retry time is derived rather than guessed: capacity frees when the
-   * oldest send inside the window ages out of it, so that timestamp plus an
-   * hour (plus a minute of slack for clock skew) is the first moment another
-   * message is safe. Guessing a flat "try again in 10 minutes" would either
-   * spin uselessly or idle longer than necessary.
-   *
-   * Set EMAIL_HOURLY_LIMIT to raise this once the Mailgun account is off
-   * probation and the domain is warmed.
-   */
-  /**
-   * The email ceiling as last looked up in this run, kept only once it says
-   * wait: every email row after the first in a full run gets the same answer
-   * without two more counts each. Cleared at the start of every run.
-   */
-  private emailThrottleCache: { at: number; outcome: StepOutcome } | null = null;
-
-  private async emailThrottle(): Promise<StepOutcome | null> {
-    const cached = this.emailThrottleCache;
-    if (cached && Date.now() - cached.at < 60 * 1000) return cached.outcome;
-    const outcome = await this.emailThrottleLookup();
-    if (outcome) this.emailThrottleCache = { at: Date.now(), outcome };
-    return outcome;
-  }
-
-  private async emailThrottleLookup(): Promise<StepOutcome | null> {
-    const daily = await this.emailWindowThrottle(
-      'daily', 'day',
-      24 * 60 * 60 * 1000,
-      this.config.get<string>('EMAIL_DAILY_LIMIT'),
-      DEFAULT_EMAIL_DAILY_LIMIT,
-    );
-    if (daily) return daily;
-
-    return this.emailWindowThrottle(
-      'hourly', 'hour',
-      60 * 60 * 1000,
-      this.config.get<string>('EMAIL_HOURLY_LIMIT'),
-      DEFAULT_EMAIL_HOURLY_LIMIT,
-    );
-  }
-
-  /** One rolling-window ceiling. Returns DEFERRED at the limit, else null. */
-  private async emailWindowThrottle(
-    label: string,
-    windowName: string,
-    windowMs: number,
-    configured: string | undefined,
-    fallback: number,
-  ): Promise<StepOutcome | null> {
-    const limit = Number(configured ?? fallback);
-    if (!Number.isFinite(limit) || limit <= 0) return null;
-
-    const windowStart = new Date(Date.now() - windowMs);
-    const sent = await this.prisma.email.count({
-      where: { direction: 'outbound', sentAt: { gte: windowStart } },
-    });
-    if (sent < limit) return null;
-
-    const oldest = await this.prisma.email.findFirst({
-      where: { direction: 'outbound', sentAt: { gte: windowStart } },
-      orderBy: { sentAt: 'asc' },
-      select: { sentAt: true },
-    });
-
-    // Capacity frees when the oldest send in the window ages out of it.
-    const freesAt = oldest?.sentAt
-      ? new Date(oldest.sentAt.getTime() + windowMs + 60 * 1000)
-      : new Date(Date.now() + 10 * 60 * 1000);
-    // Never schedule into the past, and never tighter than the cron's own tick.
-    const retryAt = new Date(Math.max(freesAt.getTime(), Date.now() + 5 * 60 * 1000));
-
-    return {
-      kind: 'DEFERRED',
-      reason: `email ${label} limit reached (${sent}/${limit} in the last ${windowName})`,
-      retryAt,
-    };
-  }
-
-  /**
    * Channel dispatch. Returns a StepOutcome describing what happened:
    *   - SENT:    message actually left the building; advance the step.
    *   - RETRY:   transient failure (network, rate limit, provider 5xx); caller
@@ -820,28 +719,6 @@ export class CampaignExecutionService implements OnModuleInit {
       const brand = this.brands ? await this.brands.forLead(lead) : brandForLeadSource(lead.source);
       const dealsFrom = brand.email?.fromAddress || 'the company address';
 
-      // Daily then hourly ceilings, across ALL outbound email rather than just
-      // this campaign or this sender, because Mailgun's limits are per domain
-      // and every one of our senders shares one. Crossing them does not merely
-      // reject the extra message: it locks the domain out, taking the daily
-      // brief and every reply down with the campaign.
-      //
-      // Deliberately still counted across brands even though each brand now
-      // has its own domain and so its own limit. The ceiling is conservative
-      // rather than wrong, and a shared counter cannot let a second brand
-      // quietly lift the total we send. Split it per domain if Dig Deeper
-      // volume ever makes the shared ceiling the binding constraint.
-      const throttle = await this.emailThrottle();
-      if (throttle) {
-        // Spread the waiting rows over half an hour after capacity frees,
-        // rather than every one of them due in the same minute.
-        if (throttle.kind !== 'DEFERRED') return throttle;
-        return {
-          ...throttle,
-          retryAt: new Date(throttle.retryAt.getTime() + spreadMinutes(enrollment.id, 30) * 60 * 1000),
-        };
-      }
-
       // A person's link unsubscribes that person, not the claimant.
       const unsubUrl = this.mailerService.buildUnsubscribeUrl(lead.id, heir?.id);
       return this.sendWithRetry(enrollment, currentStep, async () => {
@@ -915,7 +792,8 @@ export class CampaignExecutionService implements OnModuleInit {
         // A sending limit is not a failure to retry into. Retrying burns more
         // of the very quota that is exhausted (Mailgun counts requests, not
         // just delivered mail), so stop here and come back when Mailgun says
-        // to. Its own "try again after" beats any ceiling we keep ourselves.
+        // to. We keep no email limit of our own (owner, 2026-12-10): Mailgun's
+        // own limit, and its "try again after", are the only ones.
         if (isMailgunRateLimit(err)) {
           const quoted = parseMailgunRetryAfter(err);
           const retryAt = new Date(
