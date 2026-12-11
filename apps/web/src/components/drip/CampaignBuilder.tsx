@@ -21,8 +21,7 @@ interface Step {
   body: string;
   /**
    * Wording for relatives (relative, neighbor, friend, associate on a surplus
-   * case). Empty means relatives skip this step: the API never falls back to
-   * the main wording for them.
+   * case). Empty means relatives get the main wording (owner, 2026-12-10).
    */
   relativeSubject: string;
   relativeBody: string;
@@ -154,7 +153,7 @@ function RelativeVersion({ step, onChange }: { step: Step; onChange: (s: Step) =
     return (
       <div className="border-t border-blue-200 dark:border-blue-800 pt-3 flex items-center justify-between gap-3 flex-wrap">
         <span className="text-xs text-gray-500 dark:text-gray-400">
-          No relative version. Relatives, neighbors, friends and associates on a surplus case skip this step.
+          No relative version. Relatives, neighbors, friends and associates on a surplus case get the message above.
         </span>
         <button
           onClick={() => setOpen(true)}
@@ -173,7 +172,7 @@ function RelativeVersion({ step, onChange }: { step: Step; onChange: (s: Step) =
           <div className="text-sm font-medium text-gray-700 dark:text-gray-300">Relative version</div>
           <div className="text-xs text-gray-500 dark:text-gray-400 max-w-md">
             Sent instead of the message above to relatives, neighbors, friends and associates on a surplus case. Leave it
-            empty and they skip this step. No amounts or where the money is: those are held for relatives anyway.
+            empty and they get the message above. No amounts or where the money is: those are held for relatives anyway.
           </div>
         </div>
         <button

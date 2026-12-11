@@ -44,7 +44,7 @@ export function snapshotStep(s: any): StepSnapshot {
 
 /**
  * A step's relative wording as stored: whitespace-only counts as none, so a
- * box someone cleared with the space bar still means "relatives skip this".
+ * box someone cleared with the space bar still means "relatives get the main wording".
  * The subject is only kept alongside a body; a subject alone sends nothing.
  */
 export function relativeWording(s: any): { relativeSubject: string | null; relativeBody: string | null } {

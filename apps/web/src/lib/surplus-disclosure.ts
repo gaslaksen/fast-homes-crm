@@ -55,16 +55,3 @@ export function isRelativeRole(role: string | null | undefined): boolean {
   const r = role.toLowerCase();
   return r !== 'heir' && r !== 'clerk';
 }
-
-/**
- * How many of a campaign's switched-on steps a relative would skip because
- * they have no relative version, out of how many. Mirrors stepWordingFor in
- * apps/api/src/campaigns/campaign-wording.util.ts.
- */
-export function relativeSkips(steps: { isActive?: boolean; relativeBody?: string | null }[] | undefined): {
-  skipped: number;
-  total: number;
-} {
-  const live = (steps || []).filter((s) => s.isActive !== false);
-  return { skipped: live.filter((s) => !(s.relativeBody || '').trim()).length, total: live.length };
-}

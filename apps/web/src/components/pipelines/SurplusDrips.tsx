@@ -2,7 +2,6 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { campaignsAPI } from '@/lib/api';
-import { isRelativeRole, relativeSkips } from '@/lib/surplus-disclosure';
 import { useCompanies } from '@/lib/companies';
 import { fmtDate } from './format';
 
@@ -135,10 +134,7 @@ export function PersonDrips({
 }: {
   /** Null for the claimant. */
   heirId: string | null;
-  /**
-   * The person's case role. A relative only gets steps that have a relative
-   * version, so the picker says how many steps each campaign would skip.
-   */
+  /** The person's case role. A relative gets each step's relative version where one is written. */
   role?: string | null;
   name: string;
   /** This person's own emails, for a campaign with an email step. */
@@ -165,17 +161,6 @@ export function PersonDrips({
   // again: enrolling them a second time would be a no-op on the server.
   const taken = new Set(mine.map((e) => e.campaignId));
   const offered = campaigns.filter((c) => !taken.has(c.id));
-  const relative = heirId != null && isRelativeRole(role);
-  // What the picker adds after a campaign's name for a relative, and whether
-  // the campaign would send them nothing at all.
-  const relativeNote = (steps: DripCampaign['steps']) => {
-    if (!relative) return { note: '', none: false };
-    const { skipped, total } = relativeSkips(steps);
-    if (total === 0 || skipped === 0) return { note: '', none: false };
-    if (skipped === total) return { note: ' (no relative wording)', none: true };
-    return { note: ` (${skipped} of ${total} steps skip for relatives)`, none: false };
-  };
-
   const run = async (fn: () => Promise<unknown>, done: string) => {
     if (busy) return;
     setBusy(true);
@@ -340,20 +325,11 @@ export function PersonDrips({
               style={actions ? undefined : { fontSize: 12, padding: '3px 8px' }}
             >
               <option value="">{mine.length ? 'Add to another drip...' : 'Add to drip campaign...'}</option>
-              {offered.map((c) => {
-                const { note, none } = relativeNote(c.steps);
-                return (
-                  <option
-                    key={c.id}
-                    value={c.id}
-                    disabled={none}
-                    title={none ? `No step of ${c.name} has a relative version, so ${name} would get nothing` : undefined}
-                  >
-                    {c.name}
-                    {note}
-                  </option>
-                );
-              })}
+              {offered.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             </select>
           )}
           {actions}

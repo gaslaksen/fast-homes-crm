@@ -45,7 +45,7 @@ export interface CreateStepDto {
   subject?: string;
   body: string;
   /**
-   * Wording for relatives. Blank means relatives skip this step. Omitted is
+   * Wording for relatives. Blank means relatives get the main wording. Omitted is
    * treated as blank: the builder always posts both, so a missing value is
    * an old revision being restored, and the old revision had none.
    */

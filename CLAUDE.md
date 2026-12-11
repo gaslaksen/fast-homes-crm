@@ -213,9 +213,12 @@ Surplus funds (Florida overages):
   out only that person. Any new send or opt-out path must handle heir
   enrollments, not assume `lead.sellerPhone`.
 - A relative (any case person but an heir or the clerk, `isRelativeRole`)
-  gets a drip step's relative version. A step without one is SKIPPED for
-  them, never sent in the claimant's wording (`stepWordingFor`). Any new
-  drip send path must load the person's `role` with the enrollment.
+  gets a drip step's relative version where one is written, and the main
+  wording where it is not (`stepWordingFor`; owner, 2026-12-10, reversing
+  the 2026-12-08 skip rule that sent Relative Text's relatives nothing). The
+  disclosure hold still holds any text to a relative that names an amount or
+  the source. Any new drip send path must load the person's `role` with the
+  enrollment.
 - After any `full: true` county pull, check `createdLeadIds` for duplicates.
   Owner name wording drifts between pulls (ET AL, ESTATE OF, DECD) and dedupe
   matches the exact name.
