@@ -301,33 +301,26 @@ export class CampaignExecutionService implements OnModuleInit {
       : null;
 
     const recipient: TemplateRecipient | null = enrollment.heir ?? null;
-    // A relative gets the step's relative version. A step without one is
-    // skipped for them: claimant wording ("your funds", "you may be owed")
-    // reads wrong to a cousin and is what the hold exists to stop.
+    // A relative gets the step's relative version when it has one, and the
+    // main wording otherwise (owner, 2026-12-10). The disclosure hold in the
+    // send still stops a text that tells a relative the amount or the source.
     const wording = stepWordingFor(currentStep, enrollment.heir?.role ?? null);
-    let renderedBody: string;
-    let outcome: StepOutcome;
-    if (wording.skip) {
-      renderedBody = wording.skip;
-      outcome = { kind: 'SKIPPED', reason: 'no relative version of this step' };
-    } else {
-      const businessName = this.brands ? await this.brands.businessNameForLead(lead, org?.name) : undefined;
-      renderedBody = this.renderTemplate(wording.body, lead, org, recipient, businessName);
-      const renderedSubject = wording.subject
-        ? this.renderTemplate(wording.subject, lead, org, recipient, businessName)
-        : undefined;
+    const businessName = this.brands ? await this.brands.businessNameForLead(lead, org?.name) : undefined;
+    const renderedBody = this.renderTemplate(wording.body, lead, org, recipient, businessName);
+    const renderedSubject = wording.subject
+      ? this.renderTemplate(wording.subject, lead, org, recipient, businessName)
+      : undefined;
 
-      // Run the channel-specific send. This returns a StepOutcome and does NOT
-      // touch the enrollment or log rows; that's the caller's responsibility
-      // so outcomes and side effects stay in one place.
-      outcome = await this.dispatch(
-        enrollment,
-        lead,
-        currentStep,
-        renderedBody,
-        renderedSubject,
-      );
-    }
+    // Run the channel-specific send. This returns a StepOutcome and does NOT
+    // touch the enrollment or log rows; that's the caller's responsibility
+    // so outcomes and side effects stay in one place.
+    const outcome: StepOutcome = await this.dispatch(
+      enrollment,
+      lead,
+      currentStep,
+      renderedBody,
+      renderedSubject,
+    );
 
     if (outcome.kind === 'RETRY') {
       // Transient failure: count prior FAILED attempts for this step; pause

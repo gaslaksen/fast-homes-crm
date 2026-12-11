@@ -1,11 +1,7 @@
 import { isRelativeRole } from '../surplus/surplus-disclosure.util';
 
-/** What the SKIPPED log row says when a relative reaches a step with no relative version. */
-export const NO_RELATIVE_VERSION = 'Skipped: this step has no relative version.';
-
-/** skip is the log text when nothing goes out; otherwise body and subject are what to send. */
+/** What to send: the body and subject, before merge fields. */
 export interface StepWording {
-  skip: string | null;
   body: string;
   subject: string | null;
 }
@@ -14,24 +10,25 @@ export interface StepWording {
  * The wording one step sends to one recipient, before merge fields.
  *
  * The claimant, an heir and the clerk get the main body and subject. A
- * relative (relative, neighbor, friend, associate) gets the relative version
- * when the step has one, and otherwise nothing: the step is skipped for them
- * with NO_RELATIVE_VERSION on the log. The owner chose skipping over falling
- * back to the main wording on 2026-12-07, so claimant wording never reaches a
- * relative because someone left a box empty.
+ * relative (relative, neighbor, friend, associate) gets the step's relative
+ * version when it has one, and the main wording when it does not.
  *
- * An email step's relative subject falls back to the main subject: a subject
- * line is short and the disclosure hold still reads the whole message.
+ * Owner's change, 2026-12-10: from 2026-12-08 (#215) a step with no relative
+ * version was skipped for relatives instead. A campaign written for relatives
+ * keeps its wording in the main box, so Relative Text skipped steps 5 to 30
+ * for everyone in it and sent nothing. The disclosure hold still reads every
+ * text to a relative and holds one that names an amount or where the money
+ * is, so the main wording cannot tell a relative those either way.
+ *
+ * An email step's relative subject falls back to the main subject.
  */
 export function stepWordingFor(
   step: { body: string; subject?: string | null; relativeBody?: string | null; relativeSubject?: string | null },
   role: string | null,
 ): StepWording {
-  if (!isRelativeRole(role)) {
-    return { skip: null, body: step.body, subject: step.subject || null };
-  }
-  const body = step.relativeBody?.trim() ? step.relativeBody : null;
-  if (!body) return { skip: NO_RELATIVE_VERSION, body: '', subject: null };
+  const main = { body: step.body, subject: step.subject || null };
+  if (!isRelativeRole(role)) return main;
+  if (!step.relativeBody?.trim()) return main;
   const subject = step.relativeSubject?.trim() ? step.relativeSubject : step.subject || null;
-  return { skip: null, body, subject };
+  return { body: step.relativeBody, subject };
 }

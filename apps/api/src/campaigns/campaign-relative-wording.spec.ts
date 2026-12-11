@@ -1,12 +1,12 @@
 import { CampaignExecutionService, ENROLLMENT_INCLUDE } from './campaign-execution.service';
-import { NO_RELATIVE_VERSION, stepWordingFor } from './campaign-wording.util';
+import { stepWordingFor } from './campaign-wording.util';
 import { relativeWording, stepsDiffer } from './campaign-revisions.util';
 import { isRelativeRole } from '../surplus/surplus-disclosure.util';
 
 /**
- * A drip step can carry a second wording for relatives. A relative gets it;
- * a step without one is skipped for them (owner's call, 2026-12-07), so the
- * claimant's "you may be owed" never lands on a neighbor's phone.
+ * A drip step can carry a second wording for relatives. A relative gets it
+ * where it is written, and the main wording where it is not (owner's change,
+ * 2026-12-10: skipping those steps sent Relative Text's relatives nothing).
  */
 const step = {
   body: 'Hi {{firstName}}, you may have funds waiting.',
@@ -26,21 +26,20 @@ describe('isRelativeRole', () => {
 
 describe('stepWordingFor', () => {
   it('gives the claimant and an heir the main wording', () => {
-    expect(stepWordingFor(step, null)).toEqual({ skip: null, body: step.body, subject: 'Your funds' });
-    expect(stepWordingFor(step, 'heir')).toEqual({ skip: null, body: step.body, subject: 'Your funds' });
+    expect(stepWordingFor(step, null)).toEqual({ body: step.body, subject: 'Your funds' });
+    expect(stepWordingFor(step, 'heir')).toEqual({ body: step.body, subject: 'Your funds' });
   });
 
   it('gives a relative the relative wording', () => {
     expect(stepWordingFor(step, 'relative')).toEqual({
-      skip: null,
       body: step.relativeBody,
       subject: 'Trying to reach your family member',
     });
   });
 
-  it('skips the step for a relative when there is no relative version', () => {
-    expect(stepWordingFor({ ...step, relativeBody: null }, 'neighbor')).toMatchObject({ skip: NO_RELATIVE_VERSION });
-    expect(stepWordingFor({ ...step, relativeBody: '   \n' }, 'friend')).toMatchObject({ skip: NO_RELATIVE_VERSION });
+  it('gives a relative the main wording when there is no relative version', () => {
+    expect(stepWordingFor({ ...step, relativeBody: null }, 'neighbor')).toEqual({ body: step.body, subject: 'Your funds' });
+    expect(stepWordingFor({ ...step, relativeBody: '   \n' }, 'friend')).toEqual({ body: step.body, subject: 'Your funds' });
   });
 
   it('falls back to the main subject when the relative subject is blank', () => {
@@ -118,16 +117,14 @@ describe('CampaignExecutionService.executeStep and relative wording', () => {
     expect(logs[0]).toMatchObject({ status: 'SENT', stepId: 'st1' });
   });
 
-  it('skips the step for a relative when it has no relative version, logs why, and moves on', async () => {
-    const { svc, prisma, dispatch, logs } = build();
+  it('sends a relative the main wording when the step has no relative version', async () => {
+    const { svc, dispatch, logs } = build();
     const heir = { id: 'h1', name: 'Tom Jones', role: 'neighbor' };
-    await svc.executeStep(enrollment(heir, steps({ ...step, relativeBody: null })));
+    await svc.executeStep(enrollment(heir, steps({ ...step, body: 'Hi {{firstName}}, we are trying to reach {{claimantName}}.', relativeBody: null })));
 
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(logs[0]).toMatchObject({ status: 'SKIPPED', stepId: 'st1', messageBody: NO_RELATIVE_VERSION });
-    const update = prisma.campaignEnrollment.update.mock.calls[0][0];
-    expect(update.data.currentStepOrder).toBe(1);
-    expect(update.data.nextSendAt).toBeInstanceOf(Date);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0][3]).toContain('Hi Tom');
+    expect(logs[0]).toMatchObject({ status: 'SENT', stepId: 'st1' });
   });
 
   it('still sends the main wording to the claimant', async () => {
