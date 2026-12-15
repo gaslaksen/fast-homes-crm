@@ -270,14 +270,17 @@ export class MessagesService {
 
     // Duplicate guard: an automated text never repeats the same words to the
     // same phone within a day, whichever lead or sender it comes from. A
-    // FAILED row never left, so it does not count. A person sending by hand
-    // decides for themselves.
+    // FAILED row counts when it reached Twilio (it has a sid: undelivered or
+    // filtered by the carrier), since the carrier saw it; only one refused
+    // before it left does not. On 2026-12-11 the same wording went to one
+    // phone twice within hours because both copies showed FAILED. A person
+    // sending by hand decides for themselves.
     if (!userId) {
       const recent = await this.prisma.message.findMany({
         where: {
           direction: 'OUTBOUND',
           to: { in: numberSpellings(to) },
-          status: { not: 'FAILED' },
+          OR: [{ status: { not: 'FAILED' } }, { twilioSid: { not: null } }],
           createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
         },
         select: { body: true },

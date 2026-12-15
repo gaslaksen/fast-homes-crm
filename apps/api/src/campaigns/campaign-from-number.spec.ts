@@ -13,7 +13,11 @@ function service(campaign: { fromNumber?: string | null }) {
   const messagesService = { sendMessage } as any;
 
   const svc = new CampaignExecutionService(
-    { lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) } } as unknown as PrismaService,
+    {
+      lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) },
+      // Nothing texted to this number today.
+      message: { findFirst: jest.fn(async () => null) },
+    } as unknown as PrismaService,
     { get: () => undefined } as any,
     messagesService,
     { recordTouch: jest.fn() } as any,

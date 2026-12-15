@@ -34,6 +34,7 @@ describe('drip steps', () => {
         ),
       },
       email: { count: jest.fn(async () => 0), findFirst: jest.fn(async () => null) },
+      message: { findFirst: jest.fn(async () => null) },
     };
     const messages = { sendMessage: jest.fn(async (...a: any[]) => { texts.push(a); return { id: 'm-1' }; }) };
     const mailer = {

@@ -117,6 +117,7 @@ describe('sending to a person on the case', () => {
       surplusDetail: { findUnique: jest.fn(async () => ({ heldAt: null, holdReason: null })) },
       lead: { findUnique: jest.fn(async () => ({ sellerEmail: 'teodoro@example.com' })) },
       email: { count: jest.fn(async () => 0), findFirst: jest.fn(async () => null) },
+      message: { findFirst: jest.fn(async () => null) },
     } as unknown as PrismaService;
     const messages = {
       sendMessage: jest.fn(async (...args: any[]) => { texts.push(args); return { id: 'm-1' }; }),

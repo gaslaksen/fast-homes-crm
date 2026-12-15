@@ -188,6 +188,24 @@ describe('previewEdit', () => {
     expect(prisma.campaignMessageLog.count.mock.calls[0][0].where).toEqual({ stepId: { in: ['a'] }, status: 'SENT' });
   });
 
+  it('counts leads the new, shorter delays leave behind (the 2026-12-10 edit)', async () => {
+    const { service } = preview({
+      steps: SAVED.map((s) => ({ ...s, delayDays: (s.stepOrder - 1) * 3 })),
+      enrollments: [
+        // Enrolled 5 days before NOW, waiting on b: c at day 2 is already past.
+        enrolled({ enrolledAt: new Date('2026-11-26T15:00:00Z'), nextSendAt: new Date('2026-12-02T15:00:00Z') }),
+        // On schedule in the future: not behind.
+        enrolled(),
+        // Paused: left out.
+        enrolled({ status: 'PAUSED', enrolledAt: new Date('2026-11-26T15:00:00Z') }),
+      ],
+    });
+    // Every 3 days becomes every day.
+    const steps = SAVED.map(noWindow);
+    const p = await service.previewEdit('camp_1', { steps }, true, NOW);
+    expect(p.behindSchedule).toBe(1);
+  });
+
   it('counts the backlog only when the save switches the campaign on', async () => {
     const off = preview({ overdue: 9 });
     expect((await off.service.previewEdit('camp_1', { isActive: true }, false, NOW)).backlogToSpread).toBe(9);

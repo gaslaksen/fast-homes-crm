@@ -175,14 +175,16 @@ describe('a step switched off in the builder', () => {
     expect(updates[0].data.nextSendAt.getTime()).toBeGreaterThanOrEqual(Date.now() - 1000);
   });
 
-  it('waits an hour after the last real send before the next step', async () => {
+  it("waits the next step's gap after the last real send, not just an hour", async () => {
     const { service, updates } = exec();
     const lastContactAt = new Date(Date.now() - 10 * 60 * 1000);
     await service.executeStep({
       id: 'e1', currentStepOrder: 1, enrolledAt: new Date(Date.now() - 10 * 86400000), lastContactAt,
       campaign: { steps }, lead: { id: 'l1' },
     });
-    expect(updates[0].data.nextSendAt.getTime()).toBe(lastContactAt.getTime() + 60 * 60 * 1000);
+    // Step 3 is a day after step 2, so a day after the last text, even
+    // though its cumulative time is long past.
+    expect(updates[0].data.nextSendAt.getTime()).toBe(lastContactAt.getTime() + 86400000);
   });
 
   it('completes the enrollment when the switched-off step is the last one', async () => {
