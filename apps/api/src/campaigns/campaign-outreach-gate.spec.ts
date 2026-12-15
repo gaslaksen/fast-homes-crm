@@ -15,6 +15,7 @@ function sender(detail: any, heir: any = null) {
     surplusDetail: { findUnique: jest.fn(async () => detail) },
     surplusHeir: { findUnique: jest.fn(async () => heir) },
     lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) },
+    message: { findFirst: jest.fn(async () => null) },
   };
   const svc = new CampaignExecutionService(prisma, { get: () => undefined } as any, { sendMessage: send } as any, {} as any, {} as any);
   const dispatch = (heirId: string | null = null) =>

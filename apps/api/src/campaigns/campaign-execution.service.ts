@@ -26,7 +26,8 @@ import { splitOwnerName } from '../foreclosures/foreclosure-scoring.util';
 import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
 import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
 import { stepWordingFor } from './campaign-wording.util';
-import { SendRefusedError } from '../messages/send-guard';
+import { StepDelay, spacedSendAt } from './campaign-spacing.util';
+import { SendRefusedError, numberSpellings } from '../messages/send-guard';
 import { TextReachService } from '../text-reach/text-reach.service';
 import {
   HEIR_CONTACT_SELECT,
@@ -59,6 +60,20 @@ export const RETRY_BACKOFF_MS = 15 * 60 * 1000;
 
 // How often a lead with automated sends stopped is looked at again.
 const SENDS_HELD_RECHECK_MS = 60 * 60 * 1000;
+
+/**
+ * One automated text per phone number per day (owner, 2026-12-15), across
+ * every campaign, enrollment and lead that number is on. Measured as no
+ * second automated text within 12 hours of the last: send hours are 9 AM to
+ * 8 PM wherever the recipient may be, at most 11 hours, so two texts 12
+ * hours apart always fall on different local days, and the next morning is
+ * always open. A drip that meets it waits (DEFERRED), with its step and its
+ * tries untouched.
+ */
+export const DAILY_TEXT_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+/** Namespace for the per-number advisory lock (any fixed int). */
+const NUMBER_LOCK_NS = 4_812_601;
 
 type StepOutcome =
   | { kind: 'SENT'; externalId?: string }
@@ -165,6 +180,28 @@ export class CampaignExecutionService implements OnModuleInit {
       effectiveWindow(step.sendWindowStart, step.sendWindowEnd),
       enrollment.id,
     );
+  }
+
+  /**
+   * When `nextStep` may go, before send hours: enrolledAt + its delay, but
+   * never sooner than its gap (its delay minus the delay of the step before
+   * it, at least an hour) after the last text that went out. Resume uses the
+   * same rule, so a row brought back after a pause cannot run its overdue
+   * steps an hour apart either.
+   */
+  spacedStepTime(
+    enrollment: { enrolledAt: Date },
+    steps: Array<StepDelay & { stepOrder: number }>,
+    nextStep: StepDelay & { stepOrder: number },
+    lastSentAt: Date | string | null | undefined,
+  ): Date {
+    const before = steps.find((s) => s.stepOrder === nextStep.stepOrder - 1) ?? null;
+    return spacedSendAt({
+      planned: this.calculateNextSendAt(nextStep, enrollment.enrolledAt),
+      lastSentAt,
+      from: before,
+      to: nextStep,
+    });
   }
 
   async onModuleInit() {
@@ -487,30 +524,26 @@ export class CampaignExecutionService implements OnModuleInit {
     // Advance to next step (only reached for SENT or SKIPPED).
     const nextStep = steps.find((s: any) => s.stepOrder === currentStep.stepOrder + 1);
     if (nextStep) {
-      // Step delays are cumulative from enrollment start, not from the
-      // previous send. enrolledAt is the anchor.
-      let nextSendAt = this.calculateNextSendAt(nextStep, enrollment.enrolledAt);
-
-      // Catch-up safeguard: if a lead is backlogged (cumulative date is in
-      // the past — common right after this fix is deployed, or whenever an
-      // enrollment was paused and resumed), enforce a minimum 1-hour gap
-      // from the send we just made so backlogged steps don't all fire on
-      // the next cron tick. Fresh on-schedule enrollments are unaffected
-      // because their cumulative date is always in the future.
-      const minNext = new Date(Date.now() + 60 * 60 * 1000);
-      if (nextSendAt < minNext) {
-        nextSendAt = minNext;
-      }
-      // Then into the recipient's daytime. Last, so the hour gap above can
-      // never push a 7:30 PM send to 8:30 PM.
-      nextSendAt = await this.planSendAt(enrollment, nextStep, nextSendAt);
+      // Planned at enrolledAt + the step's delay, but never sooner than the
+      // step's own gap after the last text that went out (see
+      // campaign-spacing.util.ts). A schedule that fell behind shifts later
+      // instead of sending its overdue steps an hour apart. Then into the
+      // recipient's daytime, last, so the gap can never push a send into
+      // the night.
+      const sentNow = outcome.kind === 'SENT';
+      const lastSentAt = sentNow ? new Date() : enrollment.lastContactAt;
+      const nextSendAt = await this.planSendAt(
+        enrollment,
+        nextStep,
+        this.spacedStepTime(enrollment, steps, nextStep, lastSentAt),
+      );
 
       await this.prisma.campaignEnrollment.update({
         where: { id: enrollment.id },
         data: {
           currentStepOrder: currentStep.stepOrder,
           nextSendAt,
-          lastContactAt: outcome.kind === 'SENT' ? new Date() : enrollment.lastContactAt,
+          lastContactAt: lastSentAt,
           waitReason: null,
         },
       });
@@ -533,7 +566,7 @@ export class CampaignExecutionService implements OnModuleInit {
   /**
    * Move an enrollment past a switched-off step without sending or logging
    * anything. The next step gets its usual cumulative time, but never sooner
-   * than now or an hour after the last message actually sent, so passing over
+   * than now or its gap after the last message actually sent, so passing over
    * a step does not put two messages minutes apart.
    */
   private async skipInactiveStep(enrollment: any, steps: any[], step: any) {
@@ -545,10 +578,8 @@ export class CampaignExecutionService implements OnModuleInit {
       });
       return;
     }
-    const floors = [Date.now()];
-    if (enrollment.lastContactAt) floors.push(new Date(enrollment.lastContactAt).getTime() + 60 * 60 * 1000);
-    const planned = this.calculateNextSendAt(nextStep, enrollment.enrolledAt);
-    const nextSendAt = await this.planSendAt(enrollment, nextStep, new Date(Math.max(planned.getTime(), ...floors)));
+    const spaced = this.spacedStepTime(enrollment, steps, nextStep, enrollment.lastContactAt);
+    const nextSendAt = await this.planSendAt(enrollment, nextStep, new Date(Math.max(spaced.getTime(), Date.now())));
     await this.prisma.campaignEnrollment.update({
       where: { id: enrollment.id },
       data: { currentStepOrder: step.stepOrder, nextSendAt, waitReason: null },
@@ -664,12 +695,16 @@ export class CampaignExecutionService implements OnModuleInit {
       // The claimant's Do Not Contact is the claimant's alone. This person's
       // own opt-out was checked above (heirBlockedReason).
       const fromNumber = enrollment.campaign?.fromNumber || undefined;
-      return this.sendWithRetry(enrollment, currentStep, async () => {
-        // The person's own number, on the claim's thread. sendMessage checks it
-        // is one this lead holds and refuses a flagged one.
-        const sent: any = await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to, 'drip');
-        // The message id ties the step to Twilio's delivery status (drip stats).
-        return sent?.id || undefined;
+      return this.oneTextAtATime(to, async () => {
+        const waits = await this.alreadyTextedToday(enrollment, currentStep, to);
+        if (waits) return waits;
+        return this.sendWithRetry(enrollment, currentStep, async () => {
+          // The person's own number, on the claim's thread. sendMessage checks it
+          // is one this lead holds and refuses a flagged one.
+          const sent: any = await this.messagesService.sendMessage(lead.id, renderedBody, undefined, fromNumber, to, 'drip');
+          // The message id ties the step to Twilio's delivery status (drip stats).
+          return sent?.id || undefined;
+        });
       });
     }
 
@@ -694,23 +729,27 @@ export class CampaignExecutionService implements OnModuleInit {
       // against the active SMS numbers and falls back if it no longer is one.
       const fromNumber = enrollment.campaign?.fromNumber || undefined;
 
-      return this.sendWithRetry(enrollment, currentStep, async () => {
-        // sendMessage returns null when throttled (recent outbound to the
-        // same lead within 5 min). Treat that as a retryable failure so the
-        // step doesn't silently advance.
-        const result = await this.messagesService.sendMessage(
-          lead.id,
-          renderedBody,
-          undefined,
-          fromNumber,
-          undefined,
-          'drip',
-        );
-        if (result === null) {
-          throw new Error('throttled — another outbound was sent <5 min ago');
-        }
-        // The message id ties the step to Twilio's delivery status (drip stats).
-        return (result as any)?.id || undefined;
+      return this.oneTextAtATime(lead.sellerPhone, async () => {
+        const waits = await this.alreadyTextedToday(enrollment, currentStep, lead.sellerPhone);
+        if (waits) return waits;
+        return this.sendWithRetry(enrollment, currentStep, async () => {
+          // sendMessage returns null when throttled (recent outbound to the
+          // same lead within 5 min). Treat that as a retryable failure so the
+          // step doesn't silently advance.
+          const result = await this.messagesService.sendMessage(
+            lead.id,
+            renderedBody,
+            undefined,
+            fromNumber,
+            undefined,
+            'drip',
+          );
+          if (result === null) {
+            throw new Error('throttled: another outbound was sent under 5 min ago');
+          }
+          // The message id ties the step to Twilio's delivery status (drip stats).
+          return (result as any)?.id || undefined;
+        });
       });
     }
 
@@ -771,6 +810,74 @@ export class CampaignExecutionService implements OnModuleInit {
     }
 
     return { kind: 'SKIPPED', reason: `unknown channel ${currentStep.channel}` };
+  }
+
+  /**
+   * DEFERRED when an automated text already went to this number in the last
+   * DAILY_TEXT_WINDOW_MS, from any lead, campaign or enrollment; null when
+   * this one may go. Drips and other automated texts count ('drip', 'auto');
+   * an AI reply to an inbound text and a text a person sent do not. A row
+   * that FAILED after reaching Twilio (it has a sid: undelivered, filtered)
+   * still counts, since the carrier saw it. One refused before sending does
+   * not.
+   */
+  private async alreadyTextedToday(enrollment: any, step: any, to: string): Promise<StepOutcome | null> {
+    const now = new Date();
+    const last = await this.prisma.message.findFirst({
+      where: {
+        direction: 'OUTBOUND',
+        to: { in: numberSpellings(to) },
+        sentByUserId: null,
+        source: { in: ['drip', 'auto'] },
+        createdAt: { gte: new Date(now.getTime() - DAILY_TEXT_WINDOW_MS) },
+        OR: [{ status: { not: 'FAILED' } }, { twilioSid: { not: null } }],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (!last) return null;
+    const earliest = new Date(new Date(last.createdAt).getTime() + DAILY_TEXT_WINDOW_MS);
+    return {
+      kind: 'DEFERRED',
+      reason: 'this number already had an automated text today',
+      retryAt: await this.planSendAt(enrollment, step, earliest),
+    };
+  }
+
+  /**
+   * Run the check and the send for one number while holding a lock on that
+   * number, so the two API replicas cannot each find "nothing sent today"
+   * for the same person (two enrollments on one phone) and both send. The
+   * lock is a transaction-scoped Postgres advisory lock: it goes when the
+   * transaction ends, whichever way it ends.
+   *
+   * Fails open: if the lock cannot be had at all, the send runs without it,
+   * since the check alone still holds on one replica. And once the send has
+   * run, its outcome is returned even if the lock's transaction then fails,
+   * so a text that went out is never retried.
+   */
+  private async oneTextAtATime(to: string, fn: () => Promise<StepOutcome>): Promise<StepOutcome> {
+    const key = String(to || '').replace(/\D/g, '').slice(-10) || String(to);
+    let started = false;
+    let finished = false;
+    let outcome: StepOutcome | undefined;
+    try {
+      await this.prisma.$transaction(
+        async (tx: any) => {
+          await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${NUMBER_LOCK_NS}::int, hashtext(${key}::text))`;
+          started = true;
+          outcome = await fn();
+          finished = true;
+        },
+        { maxWait: 30_000, timeout: 120_000 },
+      );
+    } catch (err: any) {
+      if (finished && outcome) return outcome;
+      if (started) throw err;
+      this.logger.warn(`Per-number send lock unavailable (${err?.message || err}), sending without it`);
+      return fn();
+    }
+    return outcome!;
   }
 
   /**

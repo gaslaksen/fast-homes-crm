@@ -126,6 +126,7 @@ describe('drip text steps', () => {
       surplusHeir: { findUnique: jest.fn(async () => heir) },
       surplusDetail: { findUnique: jest.fn(async () => null) },
       lead: { findUnique: jest.fn(async () => ({ sendsHeldAt: null })) },
+      message: { findFirst: jest.fn(async () => null) },
     } as unknown as PrismaService;
     const messages = {
       sendMessage: jest.fn(async (...args: any[]) => { texts.push(args); return { id: 'm-1' }; }),

@@ -24,6 +24,14 @@ export interface CampaignEditPreview {
   dueNow: number;
   /** Overdue sends that switching the campaign on would spread out. */
   backlogToSpread: number;
+  /**
+   * Active enrollments the new delays leave behind: the step after the one
+   * they are waiting on would already be due. Their remaining steps keep the
+   * new gaps from their last message (spacedStepTime) instead of catching
+   * up. On 2026-12-10 the editor said nothing here and an edit to shorter
+   * delays sent overdue steps an hour apart.
+   */
+  behindSchedule: number;
 }
 import { moduleForSource } from '../companies/companies.service';
 import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
@@ -421,6 +429,7 @@ export class CampaignEnrollmentService {
       movedLater: 0,
       dueNow: 0,
       backlogToSpread: 0,
+      behindSchedule: 0,
     };
 
     if (edit.steps !== undefined) {
@@ -448,6 +457,8 @@ export class CampaignEnrollmentService {
           if (e.status !== 'ACTIVE') continue;
           const nextStep = edit.steps.find((s: any) => s.stepOrder === position + 1);
           if (nextStep && this.laterSendAt(nextStep, e.enrolledAt, e.nextSendAt, now)) preview.movedLater++;
+          const stepAfter = edit.steps.find((s: any) => s.stepOrder === position + 2);
+          if (stepAfter && this.execution.calculateNextSendAt(stepAfter, e.enrolledAt) <= now) preview.behindSchedule++;
         }
       }
     }
@@ -504,7 +515,7 @@ export class CampaignEnrollmentService {
       data.nextSendAt = await this.execution.planSendAt(
         current,
         nextStep,
-        this.execution.calculateNextSendAt(nextStep, current.enrolledAt),
+        this.execution.spacedStepTime(current, current.campaign.steps, nextStep, current.lastContactAt),
       );
     }
     const enrollment = await this.prisma.campaignEnrollment.update({
@@ -613,9 +624,9 @@ export class CampaignEnrollmentService {
    *
    * A provider outage pauses enrollments in bulk (five failed attempts each),
    * and clicking Resume once per lead is not a recovery plan. Their nextSendAt
-   * was cleared on pause, so it is recomputed here the same way resyncSchedule
-   * does it; anything already past its cumulative time comes back due, and the
-   * hourly throttle meters it out from there.
+   * was cleared on pause, so it is recomputed here: its cumulative time, but
+   * never sooner than its gap after the last text (spacedStepTime), so the
+   * rest of the sequence keeps its spacing instead of catching up.
    */
   async resumeAllPaused(campaignId: string) {
     const campaign = await this.prisma.campaign.findUnique({
@@ -626,7 +637,7 @@ export class CampaignEnrollmentService {
 
     const paused = await this.prisma.campaignEnrollment.findMany({
       where: { campaignId, status: 'PAUSED' },
-      select: { id: true, leadId: true, heirId: true, enrolledAt: true, currentStepOrder: true },
+      select: { id: true, leadId: true, heirId: true, enrolledAt: true, currentStepOrder: true, lastContactAt: true },
     });
 
     let resumed = 0;
@@ -647,7 +658,11 @@ export class CampaignEnrollmentService {
         where: { id: e.id },
         data: {
           status: 'ACTIVE',
-          nextSendAt: await this.execution.planSendAt(e, nextStep, this.execution.calculateNextSendAt(nextStep, e.enrolledAt)),
+          nextSendAt: await this.execution.planSendAt(
+            e,
+            nextStep,
+            this.execution.spacedStepTime(e, campaign.steps, nextStep, e.lastContactAt),
+          ),
           attemptsFrom: new Date(),
           waitReason: null,
         },

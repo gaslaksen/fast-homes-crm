@@ -12,6 +12,8 @@ export interface CampaignEditPreview {
   movedLater: number;
   dueNow: number;
   backlogToSpread: number;
+  /** Enrolled leads the new delays leave behind. Older APIs leave it out. */
+  behindSchedule?: number;
 }
 
 /** Two minutes between released sends (BACKLOG_SPACING_MS in campaigns.service.ts). */
@@ -25,7 +27,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * asking.
  */
 export function previewNeedsConfirm(p: CampaignEditPreview): boolean {
-  return p.movedLater > 0 || p.progressMoved > 0 || p.removedStepSends > 0 || p.backlogToSpread > 0;
+  return (
+    p.movedLater > 0 ||
+    p.progressMoved > 0 ||
+    p.removedStepSends > 0 ||
+    p.backlogToSpread > 0 ||
+    (p.behindSchedule ?? 0) > 0
+  );
 }
 
 /** The preview as short sentences for the confirm step. */
@@ -50,6 +58,12 @@ export function describePreview(p: CampaignEditPreview): string[] {
       `Turning the campaign on releases ${plural(p.backlogToSpread, 'overdue message', 'overdue messages')}, ${BACKLOG_SPACING_MINUTES} minutes apart (about ${minutes} minutes in all).`,
     );
   }
-  lines.push('Nobody is sent anything sooner because of this change.');
+  const behind = p.behindSchedule ?? 0;
+  if (behind > 0) {
+    lines.push(
+      `${plural(behind, 'enrolled lead is', 'enrolled leads are')} already past where the new timing would put them. They do not catch up: each of their remaining messages waits its new gap after their last one, and nobody gets more than one automated text a day.`,
+    );
+  }
+  lines.push("Nobody's next scheduled message moves sooner because of this change.");
   return lines;
 }

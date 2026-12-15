@@ -74,10 +74,11 @@ describe('duplicate guard', () => {
       .rejects.toMatchObject({ kind: 'duplicate' });
     expect(sendSms).not.toHaveBeenCalled();
     // Looks across every spelling of the number, a day back, and ignores
-    // FAILED rows, which never reached anybody.
+    // FAILED rows that never reached Twilio. One with a sid (undelivered,
+    // filtered by the carrier) still counts.
     const where = prisma.message.findMany.mock.calls[0][0].where;
     expect(where.to.in).toEqual(expect.arrayContaining(['+17875550101', '7875550101']));
-    expect(where.status).toEqual({ not: 'FAILED' });
+    expect(where.OR).toEqual([{ status: { not: 'FAILED' } }, { twilioSid: { not: null } }]);
     expect(Date.now() - where.createdAt.gte.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 1000);
   });
 
