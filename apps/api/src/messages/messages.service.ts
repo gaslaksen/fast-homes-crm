@@ -20,6 +20,7 @@ import { DisclosureContext, DisclosureHoldException, disclosureHolds, isRelative
 import { formatPhoneNumber } from '@fast-homes/shared';
 import { OptOutService } from '../opt-out/opt-out.service';
 import { SendHoursService } from '../send-hours/send-hours.service';
+import { TextReachService } from '../text-reach/text-reach.service';
 import { SEND_HOURS, isAllowed, sendTimeFor } from '../send-hours/send-hours.util';
 import { isCarrierStop, isOptOutReply } from '../opt-out/opt-out.util';
 import { dealFitFlags, propertyContextForPrompt } from '../leads/property-fit.util';
@@ -83,6 +84,8 @@ export class MessagesService {
     private sendHours?: SendHoursService,
     /** Which company a lead sends as. Optional only so specs can build the service bare. */
     @Optional() private brands?: BrandsService,
+    /** Landlines and numbers that never deliver. Optional only so specs can build the service bare. */
+    @Optional() private textReach?: TextReachService,
   ) {
     this.smsProvider = createSmsProvider(this.config);
     this.twilioNumber = this.config.get<string>('TWILIO_PHONE_NUMBER') || '';
@@ -210,6 +213,13 @@ export class MessagesService {
     const flag = await this.leadPhones.dncFor(leadId, to).catch(() => null);
     if (flag) {
       throw new SendRefusedError('blocked', `That number is flagged ${flag} and cannot be texted`);
+    }
+    // A landline, or a number Twilio has said texts do not reach, gets no
+    // automated text: each one is billed and none arrives. The first text to
+    // a number looks its line type up. A person sending by hand decides.
+    if (!userId && this.textReach) {
+      const cannot = await this.textReach.refusalFor(to);
+      if (cannot) throw new SendRefusedError('blocked', cannot);
     }
     // The lead's footer clock is the claimant's, and the first text to a son
     // has to say who is writing and how to stop it even when the claimant
@@ -366,6 +376,7 @@ export class MessagesService {
       // automated senders stop instead of retrying into it.
       const code = permanentProviderCode(error);
       if (code) {
+        await this.textReach?.recordDelivery(to, 'failed', code);
         throw new SendRefusedError('blocked', `Failed to send message: ${error.message} (Twilio ${code})`);
       }
       throw new Error(`Failed to send message: ${error.message}`);

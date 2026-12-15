@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma/prisma.module';
 import { OptOutModule } from './opt-out/opt-out.module';
 import { SendHoursModule } from './send-hours/send-hours.module';
+import { TextReachModule } from './text-reach/text-reach.module';
 import { CronLockModule } from './common/cron-lock.module';
 import { LeadsModule } from './leads/leads.module';
 import { MessagesModule } from './messages/messages.module';
@@ -53,6 +54,7 @@ import { AuditModule } from './audit/audit.module';
     PrismaModule,
     OptOutModule,
     SendHoursModule,
+    TextReachModule,
     CronLockModule,
     AuthModule,
     LeadsModule,

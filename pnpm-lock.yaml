@@ -181,8 +181,8 @@ importers:
         specifier: ^18.0.1
         version: 18.0.1(@types/react@18.3.28)(react-dom@18.3.1)(react@18.3.1)
       '@twilio/voice-sdk':
-        specifier: ^2.18.3
-        version: 2.18.3
+        specifier: ^2.19.1
+        version: 2.19.1
       '@types/leaflet':
         specifier: ^1.9.21
         version: 1.9.21
@@ -2079,8 +2079,8 @@ packages:
     resolution: {integrity: sha512-9TvniWpzU0iy6SYFAcDP+HG+/mNz2yAHSs7+m0DZk86lE+LoTB6J/ZONTPuxXrXWi4tso/DulSHuA0w7nIQtGg==}
     dev: false
 
-  /@twilio/voice-sdk@2.18.3:
-    resolution: {integrity: sha512-sBa9Tw+aXVIqDVnFQXIoY+yZM8GI8v/fwt34EMElSUfvlb8kquDOwLv6wXrBOwSYrnlyJoUqjlAOWdFPizEBnw==}
+  /@twilio/voice-sdk@2.19.1:
+    resolution: {integrity: sha512-iMk+1krBUBGX4ACH6+KwOaWuci34VyhiQ5jk3Iluon/9QwSjzTb+bd5PPMKVtr5ouNMLwvY+fGutxtBXLqbPyg==}
     engines: {node: '>= 12'}
     dependencies:
       '@twilio/voice-errors': 1.7.0

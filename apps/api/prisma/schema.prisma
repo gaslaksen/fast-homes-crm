@@ -1435,6 +1435,9 @@ model Message {
   source       String?
   sentAt      DateTime?
   deliveredAt DateTime?
+  /// Twilio's error code on a text that did not deliver (30006 landline,
+  /// 30007 carrier filtered, and so on), from the status webhook.
+  errorCode   Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -3243,4 +3246,31 @@ model AuditEvent {
   @@index([organizationId, createdAt])
   @@index([organizationId, area, createdAt])
   @@map("audit_events")
+}
+
+/// What we know about whether a number can take a text, one row per number
+/// across every lead and case person. Filled by Twilio Lookup (line type)
+/// before the first automated text, and by the delivery webhook when a text
+/// to it fails. Only automated texts read it: calls, and texts a person
+/// sends by hand, are never stopped by it. See TextReachService.
+model PhoneLineCheck {
+  id              String    @id @default(cuid())
+  /// E.164, e.g. +19045551234.
+  number          String    @unique
+  /// Twilio Lookup line type: mobile, landline, fixedVoip, nonFixedVoip,
+  /// tollFree and so on. Null until looked up.
+  lineType        String?
+  carrierName     String?
+  lookedUpAt      DateTime?
+  /// Set when delivery errors show texts cannot reach this number. Cleared
+  /// when a later text to it is delivered.
+  textBlockedCode Int?
+  textBlockedAt   DateTime?
+  /// Soft failures (30003 unreachable, 30007 filtered) since the last
+  /// delivered text. Two in a row block the number.
+  softFailures    Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("phone_line_checks")
 }

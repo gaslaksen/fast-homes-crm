@@ -27,6 +27,7 @@ import { DisclosureHoldException } from '../surplus/surplus-disclosure.util';
 import { OUTREACH_CASE_SELECT, outreachCriteria } from '../surplus/surplus-outreach-gate.util';
 import { stepWordingFor } from './campaign-wording.util';
 import { SendRefusedError } from '../messages/send-guard';
+import { TextReachService } from '../text-reach/text-reach.service';
 import {
   HEIR_CONTACT_SELECT,
   LEAD_EMAILS_SELECT,
@@ -126,7 +127,26 @@ export class CampaignExecutionService implements OnModuleInit {
     private sendHours?: SendHoursService,
     /** Which company a lead sends as. Optional only so specs can build the service bare. */
     @Optional() private brands?: BrandsService,
+    /** Landlines and numbers that never deliver. Optional only so specs can build the service bare. */
+    @Optional() private textReach?: TextReachService,
   ) {}
+
+  /**
+   * The number a drip texts this person on: their first number with no do
+   * not call flag that a text can reach. A landline or a dead number is
+   * passed over for the next one, the way a flagged number already was.
+   */
+  private async heirNumberToText(heir: any): Promise<{ to: string | null; why: string | null }> {
+    let why: string | null = null;
+    for (const i of [1, 2, 3, 4] as const) {
+      const num = (heir?.[`phone${i}`] || '').trim();
+      if (!num || heir[`phone${i}Dnc`]) continue;
+      const cannot = this.textReach ? await this.textReach.refusalFor(num) : null;
+      if (!cannot) return { to: num, why: null };
+      why = why || cannot;
+    }
+    return { to: null, why };
+  }
 
   /**
    * When a send planned for `at` may go: inside 9 AM to 8 PM in every zone
@@ -617,6 +637,8 @@ export class CampaignExecutionService implements OnModuleInit {
     // send keeps its step and its attempt budget; it is just later.
     if (this.sendHours) {
       const window = effectiveWindow(currentStep.sendWindowStart, currentStep.sendWindowEnd);
+      // The plain first clear number: the zone check must not buy a Lookup
+      // for a step that is only being held until morning.
       const textTo = currentStep.channel === 'TEXT' ? (heir ? heirTextNumber(heir) : lead.sellerPhone) : null;
       const zones = await this.sendHours.zonesFor({ leadId: lead.id, heirId: enrollment.heirId ?? null, phone: textTo });
       const now = new Date();
@@ -630,9 +652,14 @@ export class CampaignExecutionService implements OnModuleInit {
     }
 
     if (currentStep.channel === 'TEXT' && heir) {
-      const to = heirTextNumber(heir);
+      const { to, why } = await this.heirNumberToText(heir);
       if (!to) {
-        return { kind: 'SKIPPED', reason: `${heir.name} has no phone number clear to text` };
+        return {
+          kind: 'SKIPPED',
+          reason: why
+            ? `${heir.name} has no number a text can reach. ${why}`
+            : `${heir.name} has no phone number clear to text`,
+        };
       }
       // The claimant's Do Not Contact is the claimant's alone. This person's
       // own opt-out was checked above (heirBlockedReason).
@@ -652,6 +679,13 @@ export class CampaignExecutionService implements OnModuleInit {
       }
       if (lead.doNotContact) {
         return { kind: 'SKIPPED', reason: `lead ${lead.id} marked doNotContact` };
+      }
+      // A landline or a dead primary: the step is skipped, not paused, so the
+      // campaign's emails still go. Automation only ever texts the primary,
+      // so a person promotes a mobile number to point the drip at it.
+      const cannot = this.textReach ? await this.textReach.refusalFor(lead.sellerPhone) : null;
+      if (cannot) {
+        return { kind: 'SKIPPED', reason: `${cannot}. Make a mobile number the primary to text this person.` };
       }
       // The campaign's own number when it has one, e.g. a Florida surplus
       // campaign on the Jacksonville line. Undefined falls through to the
