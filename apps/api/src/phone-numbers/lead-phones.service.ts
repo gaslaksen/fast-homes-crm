@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { textRefusal } from '../text-reach/text-reach.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { SURPLUS_PERSON_ROLE_LABEL } from '@fast-homes/shared';
 import { numberBrandKey, numberKey, toE164, prettyNumber } from './phone-numbers.service';
@@ -54,6 +55,11 @@ export interface LeadPhone {
    * preselects one and does not let it be picked.
    */
   blocked?: string | null;
+  /**
+   * Why automated texts skip this number (a landline per Twilio Lookup, or
+   * texts that do not deliver), or null. A person can still text it by hand.
+   */
+  noAutoText?: string | null;
 }
 
 /**
@@ -347,6 +353,19 @@ export class LeadPhonesService {
         blocked,
         ...(r.heirId ? { heirId: r.heirId, personName: r.personName ?? null } : {}),
       });
+    }
+    // What Twilio Lookup and failed deliveries say, for the composer's
+    // picker. Never fatal: the list is what matters.
+    if (out.length) {
+      try {
+        const checks = await this.prisma.phoneLineCheck.findMany({
+          where: { number: { in: out.map((n) => n.number) } },
+        });
+        const byNumber = new Map(checks.map((c) => [c.number, c]));
+        for (const n of out) n.noAutoText = textRefusal(byNumber.get(n.number));
+      } catch (err: any) {
+        this.logger.warn(`Line checks for lead ${leadId} not read: ${err.message}`);
+      }
     }
     return out;
   }

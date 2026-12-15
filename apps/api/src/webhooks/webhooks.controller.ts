@@ -20,6 +20,7 @@ import { formatPhoneNumber, LeadSource } from '@fast-homes/shared';
 import { normalizeLeadAddressAsync } from './address-parser';
 import { Public } from '../auth/public.decorator';
 import { isCarrierStart, isCarrierStop } from '../opt-out/opt-out.util';
+import { TextReachService } from '../text-reach/text-reach.service';
 
 @Controller('webhooks')
 export class WebhooksController {
@@ -39,6 +40,8 @@ export class WebhooksController {
     private config: ConfigService,
     /** Mailgun's delivered, opened, bounced and spam events (drip stats). */
     @Optional() private emailEvents?: EmailEventsService,
+    /** Landlines and numbers that never deliver (global module). */
+    @Optional() private textReach?: TextReachService,
   ) {}
 
   /**
@@ -760,17 +763,27 @@ export class WebhooksController {
       // Twilio statuses: queued, sending, sent, delivered, undelivered, failed
       const mappedStatus = status === 'undelivered' ? 'FAILED' : status.toUpperCase();
 
+      const errorCode = Number(body.ErrorCode) || null;
+
       // Update message status in database
       await this.messagesService['prisma'].message.updateMany({
         where: { twilioSid: messageSid },
         data: {
           status: mappedStatus,
           deliveredAt: status === 'delivered' ? new Date() : undefined,
+          ...(errorCode ? { errorCode } : {}),
         },
       });
 
-      if (body.ErrorCode) {
-        console.warn(`⚠️  Twilio SMS ${messageSid} failed: error ${body.ErrorCode}`);
+      if (errorCode) {
+        console.warn(`⚠️  Twilio SMS ${messageSid} failed: error ${errorCode}`);
+      }
+
+      // A landline or a dead number stops getting automated texts; a
+      // delivered text clears it. Only outbound texts carry a To we sent.
+      const to = body.To || '';
+      if (to && ['delivered', 'undelivered', 'failed'].includes(status)) {
+        await this.textReach?.recordDelivery(to, status, errorCode);
       }
 
       return { success: true };

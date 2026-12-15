@@ -35,6 +35,11 @@ interface ToOption {
   personName?: string | null;
   /** Why this number cannot be texted (flagged, bad, opted out), or null. */
   blocked?: string | null;
+  /**
+   * Why drips and the AI skip this number (a landline, or texts that do not
+   * deliver), or null. It can still be picked: a person decides by hand.
+   */
+  noAutoText?: string | null;
 }
 
 const prettyPhone = (raw?: string | null) => (raw ? formatPhoneDisplay(raw) : '');
@@ -634,6 +639,14 @@ export default function MessageComposer({
                         {o.blocked && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-400">
                             {o.blocked}
+                          </span>
+                        )}
+                        {!o.blocked && o.noAutoText && (
+                          <span
+                            title={o.noAutoText}
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400"
+                          >
+                            No auto texts
                           </span>
                         )}
                         {o.isPrimary && (
