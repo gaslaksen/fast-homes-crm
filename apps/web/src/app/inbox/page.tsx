@@ -468,6 +468,18 @@ function InboxWorkspace() {
     return null;
   };
 
+  // A surplus thread mixes the claimant, heirs and relatives, so an answer goes
+  // to whoever wrote last. The row and the loaded lead can each lag a click
+  // behind, so only this lead's own source counts; until it is known the
+  // composer asks, and the server gives any other lead its usual number.
+  const openSource =
+    selected?.source ?? (lead && lead.id === selectedId ? lead.source : undefined);
+  const answersLastWriter = !openSource || openSource === 'SURPLUS';
+  const lastWroteId =
+    [...timeline]
+      .reverse()
+      .find((t) => t.direction === 'INBOUND' && (t.kind === 'sms' || t.kind === 'email'))?.id ?? null;
+
   const headerName = lead ? getLeadDisplayName(lead) : selected ? threadName(selected) : '';
   const headerAddress = lead
     ? getLeadAddressLine(lead)
@@ -714,6 +726,9 @@ function InboxWorkspace() {
                     teamMembers={teamMembers}
                     doNotContact={lead?.doNotContact}
                     emailAction={emailAction}
+                    surplusCase={openSource === 'SURPLUS'}
+                    person={answersLastWriter ? 'last' : null}
+                    lastWroteId={lastWroteId}
                     onSent={() => loadCommunications(selectedId)}
                   />
                 </div>

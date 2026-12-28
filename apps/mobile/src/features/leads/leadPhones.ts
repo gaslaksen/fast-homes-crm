@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ActionSheetIOS, Alert } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -24,12 +25,23 @@ export interface LeadPhone {
   dnc?: string | null;
   /** Tried, and it does not reach this person. */
   bad?: boolean;
+  /** Set when the number is a case person's on a surplus lead, not the claimant's. */
+  heirId?: string | null;
+  /** Why this number should not be texted (flagged, bad, opted out, deceased), or null. */
+  blocked?: string | null;
 }
 
 export interface LeadPhonesResponse {
-  /** The number to preselect: the one they last replied from, else the primary. */
+  /**
+   * The number to preselect: the one they last replied from, else the primary.
+   * On a surplus case with no person asked for, that is the claimant's.
+   */
   selected: string;
   numbers: LeadPhone[];
+  /** Asked with person 'last' on a surplus case: the claimant's name. */
+  claimantName?: string | null;
+  /** Asked with person 'last': why nothing is preselected. */
+  pickReason?: string | null;
 }
 
 /**
@@ -49,6 +61,77 @@ export function useLeadPhones(leadId: string) {
     enabled: !!leadId,
     staleTime: 60_000,
   });
+}
+
+/**
+ * Who an answer goes to on a surplus case, where one conversation mixes the
+ * claimant, heirs and relatives: whoever wrote last, on their own number.
+ *
+ * `lastWroteId` is the newest text or email somebody on the case sent. A new
+ * one works the number out again, but never under a half-typed text or a
+ * number somebody picked. `to` is blank while that is being worked out and
+ * when that person has nothing textable. Sending with no number goes to the
+ * claimant, so the caller must not send while it is blank.
+ *
+ * Keep in step with person 'last' in apps/web MessageComposer.
+ */
+export function useAnswerTo(opts: {
+  leadId: string;
+  lastWroteId: string | null;
+  /** False on any other lead, and until the conversation has loaded. */
+  enabled: boolean;
+  hasDraft: boolean;
+}) {
+  const { leadId, lastWroteId, enabled, hasDraft } = opts;
+  const [answer, setAnswer] = useState<{
+    leadId: string;
+    lastWroteId: string | null;
+    to: string;
+    picked: boolean;
+    pending: boolean;
+  } | null>(null);
+  const query = useQuery({
+    queryKey: ['lead', leadId, 'phones', 'last', lastWroteId],
+    queryFn: async () => {
+      const { data } = await api.get<LeadPhonesResponse>(
+        `/leads/${leadId}/messages/to-options`,
+        { params: { person: 'last' } },
+      );
+      return data;
+    },
+    enabled: enabled && !!leadId,
+    staleTime: 0,
+  });
+
+  const mine = answer?.leadId === leadId ? answer : null;
+  const current = !!mine && mine.lastWroteId === lastWroteId;
+  const picked = !!mine?.picked;
+  const pending = !mine || mine.pending;
+
+  useEffect(() => {
+    if (!enabled || current) return;
+    if (mine && !mine.pending && (hasDraft || picked)) return;
+    setAnswer({ leadId, lastWroteId, to: '', picked: false, pending: true });
+  }, [enabled, current, hasDraft, picked, leadId, lastWroteId]);
+
+  useEffect(() => {
+    if (!enabled || !current || !pending || !query.data || query.isFetching) return;
+    setAnswer({ leadId, lastWroteId, to: query.data.selected, picked: false, pending: false });
+  }, [enabled, current, pending, query.data, query.isFetching]);
+
+  return {
+    to: mine?.to ?? '',
+    pending,
+    failed: pending && query.isError && !query.isFetching,
+    retry: () => query.refetch(),
+    numbers: query.data?.numbers,
+    claimantName: query.data?.claimantName ?? null,
+    pickReason: query.data?.pickReason ?? null,
+    pick: (number: string) =>
+      setAnswer({ leadId, lastWroteId, to: number, picked: true, pending: false }),
+    /** A pick is for one text. The number stays until somebody writes again. */
+    sent: () => setAnswer((a) => (a ? { ...a, picked: false } : a)),
+  };
 }
 
 /**
