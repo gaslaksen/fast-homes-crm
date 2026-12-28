@@ -608,7 +608,8 @@ export const messagesAPI = {
     api.get(`/leads/${leadId}/messages/from-options`, { params: userId ? { userId } : {} }),
   // The seller's own numbers (skip trace attaches up to four) plus the one to preselect
   // `person`: whose conversation is showing ('claimant' or a case person's
-  // id); the default To is that person's own number.
+  // id); the default To is that person's own number. 'last' is whoever wrote
+  // last, for a thread that mixes everyone on a surplus case.
   toOptions: (leadId: string, person?: string) =>
     api.get(`/leads/${leadId}/messages/to-options`, { params: person ? { person } : {} }),
   // Send an email (reply or forward) from the logged-in user, via Mailgun

@@ -113,6 +113,7 @@ export default function MessageComposer({
   composeIntent,
   knownEmails,
   person,
+  lastWroteId,
   onSent,
 }: {
   leadId: string;
@@ -142,8 +143,17 @@ export default function MessageComposer({
    * Whose conversation is showing: 'claimant', a case person's id, or null
    * for everyone. The To number defaults to that person's own, and is left
    * blank (somebody picks) when they have nothing that can be texted.
+   *
+   * 'last' is for a thread that mixes everyone on a surplus case (the
+   * Inbox): the To is whoever wrote last, it always says who that is, and
+   * nothing sends until it is known.
    */
   person?: string | null;
+  /**
+   * With person 'last': the newest message somebody on the case wrote. When it
+   * changes, the To is worked out again.
+   */
+  lastWroteId?: string | null;
   onSent: () => void | Promise<void>;
 }) {
   const [channel, setChannel] = useState<Channel>('sms');
@@ -195,6 +205,14 @@ export default function MessageComposer({
    * list. A deliberate choice outranks the default, whichever arrives second.
    */
   const chosenRef = useRef<string | null>(null);
+  /** Answering whoever wrote last, on a thread that mixes everyone. */
+  const toLastWriter = person === 'last';
+  /** With 'last': whether the number list, and so who gets this, is known. */
+  const [toStatus, setToStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [claimantName, setClaimantName] = useState<string | null>(null);
+  const [pickReason, setPickReason] = useState<string | null>(null);
+  /** The lastWroteId the To was last worked out for. */
+  const answeredRef = useRef<string | null | undefined>(undefined);
   const [toPickerOpen, setToPickerOpen] = useState(false);
 
   // @mention state (comment mode)
@@ -239,17 +257,21 @@ export default function MessageComposer({
 
   // Load the seller's numbers. Same shape as the From list: on failure the
   // picker stays hidden and the server sends to the primary.
-  useEffect(() => {
-    let cancelled = false;
-    // A new lead means a new number list, and switching whose conversation is
-    // showing is a choice of recipient, so any earlier choice is void.
-    chosenRef.current = null;
+  const toRequestRef = useRef(0);
+  const loadTo = () => {
+    // Only the newest request counts, whichever answers last.
+    const request = ++toRequestRef.current;
+    answeredRef.current = lastWroteId;
+    setToStatus('loading');
     messagesAPI
       .toOptions(leadId, person || undefined)
       .then((res) => {
-        if (cancelled) return;
+        if (request !== toRequestRef.current) return;
         const numbers: ToOption[] = res.data?.numbers || [];
         setToOptions(numbers);
+        setClaimantName(res.data?.claimantName || null);
+        setPickReason(res.data?.pickReason || null);
+        setToStatus('ready');
         setToNumber(
           chosenRef.current
             ? resolveTo(chosenRef.current, numbers)
@@ -257,12 +279,34 @@ export default function MessageComposer({
         );
       })
       .catch(() => {
-        if (!cancelled) setToOptions([]);
+        if (request !== toRequestRef.current) return;
+        setToOptions([]);
+        setToStatus('failed');
       });
+  };
+  useEffect(() => {
+    // A new lead means a new number list, and switching whose conversation is
+    // showing is a choice of recipient, so any earlier choice is void.
+    chosenRef.current = null;
+    loadTo();
     return () => {
-      cancelled = true;
+      // Drops whatever request is newest by then, on purpose.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      toRequestRef.current++;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadId, person]);
+
+  // Somebody wrote while this thread is open, so the To may be a different
+  // person now. Never under a half-typed text or a number somebody picked:
+  // those keep the person they were meant for until sent or cleared.
+  const hasDraft = !!body.trim();
+  useEffect(() => {
+    if (!toLastWriter || answeredRef.current === lastWroteId) return;
+    if (hasDraft || chosenRef.current) return;
+    loadTo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toLastWriter, lastWroteId, hasDraft]);
 
   // A different lead starts with a clean composer. Where this stays mounted
   // across leads (the inbox, the arrows on a pipeline panel), a recipient or a
@@ -377,6 +421,9 @@ export default function MessageComposer({
           fromNumber || undefined,
           toNumber || undefined,
         );
+        // That pick was for this text. The To stays where it is until
+        // somebody on the case writes again.
+        if (toLastWriter) chosenRef.current = null;
       } else if (channel === 'email') {
         const recipient = emailTo.trim();
         if (!emailSubject.trim() || htmlIsEmpty(emailBodyHtml) || !recipient || !currentUser?.id) return;
@@ -445,9 +492,22 @@ export default function MessageComposer({
           ? 'Do Not Contact'
           : null;
   const blockedBySms = !!blockedReason;
+  // A send with no number goes to the claimant, so on a mixed thread nothing
+  // sends until the list says who wrote last.
+  const toUnknown = channel === 'sms' && toLastWriter && toStatus !== 'ready';
+  // Said by name on a surplus case, claimant included: the thread is headed
+  // with the claimant's name whoever this text is going to.
+  const namesRecipient = toLastWriter && !!claimantName;
   // Nobody preselected: the person showing has nothing textable. A blank To
   // used to send to the primary without saying so; now somebody picks.
-  const needsPick = channel === 'sms' && toOptions.length > 0 && !toNumber;
+  const needsPick = channel === 'sms' && !toNumber && (toOptions.length > 0 || namesRecipient);
+  const recipientLabel = !selectedTo
+    ? null
+    : namesRecipient && !selectedTo.heirId
+      ? `Claimant: ${claimantName}`
+      : selectedTo.isPrimary
+        ? null
+        : selectedTo.label;
   const isComment = channel === 'comment';
 
   return (
@@ -509,7 +569,7 @@ export default function MessageComposer({
       {/* From / To. Only shown when there is a real choice to make on one side
           or the other: one sending number and one seller number is not a
           decision worth a row of chrome. */}
-      {channel === 'sms' && (fromOptions.length > 1 || toOptions.length > 1 || needsPick || !!selectedTo?.blocked) && (
+      {channel === 'sms' && (fromOptions.length > 1 || toOptions.length > 1 || needsPick || namesRecipient || !!selectedTo?.blocked) && (
         <div className="flex items-center gap-3 text-xs">
           <div className="relative flex items-center gap-1.5">
             <span className="text-gray-400">From:</span>
@@ -575,7 +635,7 @@ export default function MessageComposer({
 
           <div className="relative flex items-center gap-1.5 min-w-0">
             <span className="text-gray-400">To:</span>
-            {toOptions.length > 1 || needsPick ? (
+            {toOptions.length > 1 || needsPick || namesRecipient ? (
               <button
                 type="button"
                 onClick={() => setToPickerOpen((o) => !o)}
@@ -588,9 +648,9 @@ export default function MessageComposer({
                 )}
                 {/* Texting anything but the primary is the exception, so say so
                     in the collapsed state rather than only inside the picker. */}
-                {selectedTo && !selectedTo.isPrimary && (
+                {recipientLabel && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400">
-                    {selectedTo.label}
+                    {recipientLabel}
                   </span>
                 )}
                 <span className="text-gray-400">▾</span>
@@ -662,6 +722,20 @@ export default function MessageComposer({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {needsPick && !toUnknown && pickReason && (
+        <div className="text-xs text-amber-700 dark:text-amber-400" role="status">
+          {pickReason}
+        </div>
+      )}
+      {toUnknown && toStatus === 'failed' && (
+        <div className="text-xs text-red-600 dark:text-red-400" role="alert">
+          Could not load who this text would go to.{' '}
+          <button type="button" onClick={loadTo} className="underline">
+            Try again
+          </button>
         </div>
       )}
 
@@ -801,6 +875,7 @@ export default function MessageComposer({
             sending ||
             blockedBySms ||
             needsPick ||
+            toUnknown ||
             (channel === 'email'
               ? !emailSubject.trim() || htmlIsEmpty(emailBodyHtml) || !emailTo.trim()
               : !body.trim())

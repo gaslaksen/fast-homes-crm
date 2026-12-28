@@ -15,6 +15,21 @@ function roleLabel(role?: string | null): string {
   return (SURPLUS_PERSON_ROLE_LABEL as Record<string, string>)[role || ''] || 'Heir';
 }
 
+/** "Name <addr>" or a plain address down to the address, lowercased. */
+function bareEmail(raw?: string | null): string {
+  return String(raw || '').replace(/^.*<([^>]+)>.*$/, '$1').trim().toLowerCase();
+}
+
+/** Who an answer typed under a mixed thread goes to. */
+export interface ReplyTo {
+  /** The number to preselect, or blank when somebody has to pick. */
+  selected: string;
+  /** The claimant's name on a surplus case, so the composer can say who gets the text. Null on any other lead. */
+  claimantName: string | null;
+  /** Why nothing is preselected, in words for the composer. */
+  pickReason: string | null;
+}
+
 export interface LeadPhone {
   /** E.164, ready to hand to the carrier. */
   number: string;
@@ -522,6 +537,102 @@ export class LeadPhonesService {
     const pool = numbers.filter((n) => (heirId ? n.heirId === heirId : !n.heirId));
     if (!pool.length) return '';
     return ((await this.lastRepliedFrom(leadId, pool)) || pool[0]).number;
+  }
+
+  /**
+   * The composer's To for a thread that mixes everyone on a surplus case (the
+   * Inbox, the app's conversation): whoever wrote last, on their own number.
+   *
+   * The Inbox used to ask for no person, which means the claimant, so an
+   * answer typed under a daughter's text went to her father. defaultToFor
+   * keeps that rule for the claimant's own thread; this is only for answering
+   * the last person who wrote. When they have nothing textable, or cannot be
+   * placed on the case, the answer is blank with the reason, and somebody
+   * picks. Nobody has written yet means the claimant.
+   *
+   * Any other lead has one seller and gets defaultToFor, unchanged.
+   */
+  async replyToFor(leadId: string): Promise<ReplyTo> {
+    const lead = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: {
+        source: true,
+        sellerFirstName: true,
+        sellerLastName: true,
+        sellerEmail: true,
+        surplusDetail: {
+          select: {
+            email2: true,
+            heirs: {
+              select: {
+                id: true, name: true, email1: true, email2: true,
+                phone1: true, phone2: true, phone3: true, phone4: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (lead?.source !== 'SURPLUS') {
+      return { selected: await this.defaultToFor(leadId), claimantName: null, pickReason: null };
+    }
+
+    const claimantName =
+      [lead.sellerFirstName, lead.sellerLastName].filter(Boolean).join(' ').trim() || 'The claimant';
+    const heirs = lead.surplusDetail?.heirs || [];
+    const [text, email, numbers] = await Promise.all([
+      this.prisma.message.findFirst({
+        where: { leadId, direction: 'INBOUND' },
+        orderBy: { createdAt: 'desc' },
+        select: { from: true, heirId: true, createdAt: true },
+      }),
+      this.prisma.email.findFirst({
+        where: { leadId, direction: { equals: 'inbound', mode: 'insensitive' } },
+        orderBy: { sentAt: 'desc' },
+        select: { fromAddress: true, heirId: true, sentAt: true },
+      }),
+      this.listForLead(leadId),
+    ]);
+
+    // 'claimant', a case person's id, or null when they cannot be placed.
+    let writer: string | null = 'claimant';
+    if (text && (!email || text.createdAt >= email.sentAt)) {
+      const key = numberKey(text.from || '');
+      // The number list first: it is what a send files the text under. A
+      // person who opted out or died is not on it, so then the row, then
+      // the people on the case.
+      const listed = numbers.find((n) => numberKey(n.number) === key);
+      const holder =
+        heirs.find((h) => h.id === text.heirId) ||
+        heirs.find((h) => [h.phone1, h.phone2, h.phone3, h.phone4].some((n) => n && numberKey(n) === key));
+      writer = listed ? listed.heirId || 'claimant' : holder?.id || null;
+    } else if (email) {
+      const from = bareEmail(email.fromAddress);
+      const holds = (...on: (string | null | undefined)[]) => !!from && on.some((e) => bareEmail(e) === from);
+      const holder = heirs.find((h) => h.id === email.heirId);
+      writer =
+        holder?.id ||
+        (holds(lead.sellerEmail, lead.surplusDetail?.email2)
+          ? 'claimant'
+          : heirs.find((h) => holds(h.email1, h.email2))?.id || null);
+    }
+
+    if (!writer) {
+      return {
+        selected: '',
+        claimantName,
+        pickReason: 'The last message came from a number or address not on this case. Pick who gets this text.',
+      };
+    }
+    const selected = await this.defaultToFor(leadId, writer);
+    const name = writer === 'claimant' ? claimantName : heirs.find((h) => h.id === writer)?.name || 'That person';
+    return {
+      selected,
+      claimantName,
+      pickReason: selected
+        ? null
+        : `${name}${text || email ? ' wrote last and' : ''} has no number that can be texted. Pick who gets this text.`,
+    };
   }
 
   /** The newest of `pool` that texted in on this lead, if any did recently. */

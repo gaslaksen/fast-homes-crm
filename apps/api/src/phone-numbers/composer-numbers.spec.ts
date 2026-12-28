@@ -1,3 +1,4 @@
+import { MessagesController } from '../messages/messages.controller';
 import { LeadPhonesService } from './lead-phones.service';
 import { PhoneNumbersService, numberBrandKey } from './phone-numbers.service';
 
@@ -89,6 +90,152 @@ describe('the default To', () => {
     const lead = surplusLead();
     lead.surplusDetail.heirs[0].phone1Dnc = 'LITIGATOR';
     expect(await phones(lead).defaultToFor('lead-1', 'heir-son')).toBe('');
+  });
+});
+
+/**
+ * The Inbox and the app's conversation show one thread for the whole case, and
+ * an answer typed there used to go to the claimant whoever had written.
+ */
+describe('the To for answering whoever wrote last', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 12, minute));
+
+  /** `texts` and `emails` are newest first, like the queries. */
+  function reply(lead: any, texts: any[] = [], emails: any[] = []) {
+    const prisma: any = {
+      lead: { findUnique: jest.fn(async () => lead) },
+      message: {
+        findMany: jest.fn(async () => texts),
+        findFirst: jest.fn(async () => texts[0] ?? null),
+      },
+      email: { findFirst: jest.fn(async () => emails[0] ?? null) },
+    };
+    return { svc: new LeadPhonesService(prisma), prisma };
+  }
+  const text = (n: string, minute: number, heirId: string | null = null) => ({
+    from: `+1${n}`, heirId, createdAt: at(minute),
+  });
+  const surplus = (over: any = {}, detail: any = {}) =>
+    surplusLead(
+      { source: 'SURPLUS', sellerFirstName: 'Dorothy', sellerLastName: 'Kessler', sellerEmail: 'dorothy@example.com', ...over },
+      detail,
+    );
+
+  it("is the son's own number when the son texted last, and the claimant's thread stays the claimant's", async () => {
+    const { svc } = reply(surplus(), [text(SON, 5, 'heir-son'), text(CLAIMANT, 1)]);
+    expect(await svc.replyToFor('lead-1')).toEqual({
+      selected: `+1${SON}`,
+      claimantName: 'Dorothy Kessler',
+      pickReason: null,
+    });
+    expect(await svc.defaultToFor('lead-1')).toBe(`+1${CLAIMANT}`);
+  });
+
+  it('is the claimant, on the number they used, when the claimant wrote last', async () => {
+    const { svc } = reply(surplus(), [text(CLAIMANT_2, 5), text(SON, 1, 'heir-son')]);
+    expect((await svc.replyToFor('lead-1')).selected).toBe(`+1${CLAIMANT_2}`);
+  });
+
+  it('is the claimant when nobody has written yet', async () => {
+    expect((await reply(surplus()).svc.replyToFor('lead-1')).selected).toBe(`+1${CLAIMANT}`);
+  });
+
+  it('places an older text, saved with no person on it, by its number', async () => {
+    const { svc } = reply(surplus(), [text(NEIGHBOR, 5)]);
+    expect((await svc.replyToFor('lead-1')).selected).toBe(`+1${NEIGHBOR}`);
+  });
+
+  it('uses the number they wrote from when they have several', async () => {
+    const lead = surplus();
+    lead.surplusDetail.heirs[0].phone2 = '3125550142';
+    const { svc } = reply(lead, [text('3125550142', 5, 'heir-son')]);
+    expect((await svc.replyToFor('lead-1')).selected).toBe('+13125550142');
+  });
+
+  it('is their other number when the one they wrote from is flagged', async () => {
+    const lead = surplus();
+    Object.assign(lead.surplusDetail.heirs[0], { phone1Dnc: 'LITIGATOR', phone2: '3125550142' });
+    const { svc } = reply(lead, [text(SON, 5, 'heir-son')]);
+    expect((await svc.replyToFor('lead-1')).selected).toBe('+13125550142');
+  });
+
+  it('is blank with the reason, never the claimant, when they have nothing textable', async () => {
+    const flagged = surplus();
+    flagged.surplusDetail.heirs[0].phone1Dnc = 'LITIGATOR';
+    const stopped = surplus();
+    stopped.surplusDetail.heirs[0].doNotCall = true;
+    for (const lead of [flagged, stopped]) {
+      const r = await reply(lead, [text(SON, 5, 'heir-son')]).svc.replyToFor('lead-1');
+      expect(r.selected).toBe('');
+      expect(r.pickReason).toMatch(/^Robert Kessler wrote last and has no number/);
+    }
+  });
+
+  it('is blank, never a relative, when the claimant wrote last and then opted out', async () => {
+    const r = await reply(surplus({ doNotContact: true }), [text(CLAIMANT, 5), text(SON, 1, 'heir-son')]).svc.replyToFor('lead-1');
+    expect(r.selected).toBe('');
+    expect(r.pickReason).toMatch(/^Dorothy Kessler wrote last/);
+  });
+
+  it('is blank when the last text came from a number nobody on the case holds', async () => {
+    const r = await reply(surplus(), [text('2125550199', 5)]).svc.replyToFor('lead-1');
+    expect(r.selected).toBe('');
+    expect(r.pickReason).toMatch(/not on this case/);
+  });
+
+  it('counts an email as writing', async () => {
+    const lead = surplus();
+    lead.surplusDetail.heirs[0].email1 = 'robert@example.com';
+    const email = (fromAddress: string, minute: number, heirId: string | null = null) => ({ fromAddress, heirId, sentAt: at(minute) });
+    const to = async (texts: any[], emails: any[]) => (await reply(lead, texts, emails).svc.replyToFor('lead-1')).selected;
+
+    expect(await to([text(CLAIMANT, 1)], [email('robert@example.com', 5, 'heir-son')])).toBe(`+1${SON}`);
+    expect(await to([text(CLAIMANT, 1)], [email('Robert <Robert@Example.com>', 5)])).toBe(`+1${SON}`);
+    expect(await to([text(SON, 1, 'heir-son')], [email('dorothy@example.com', 5)])).toBe(`+1${CLAIMANT}`);
+    expect(await to([text(SON, 9, 'heir-son')], [email('dorothy@example.com', 5)])).toBe(`+1${SON}`);
+    expect(await to([text(SON, 1, 'heir-son')], [email('stranger@example.com', 5)])).toBe('');
+  });
+
+  it('leaves every other lead on the default it had', async () => {
+    const seller = {
+      ...surplusLead({ source: 'FORECLOSURE' }),
+      surplusDetail: null,
+      foreclosureDetail: { phone1Type: 'Landline', phone2: CLAIMANT_2, phone2Type: 'Mobile' },
+    };
+    const { svc, prisma } = reply(seller, [text(CLAIMANT_2, 5)]);
+    expect(await svc.replyToFor('lead-1')).toEqual({
+      selected: await svc.defaultToFor('lead-1'),
+      claimantName: null,
+      pickReason: null,
+    });
+    expect(prisma.email.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('the to-options route', () => {
+  function route() {
+    const leadPhones: any = {
+      listForLead: jest.fn(async () => []),
+      defaultToFor: jest.fn(async () => 'default'),
+      replyToFor: jest.fn(async () => ({ selected: 'reply', claimantName: 'Dorothy Kessler', pickReason: null })),
+    };
+    return { leadPhones, controller: new MessagesController({} as any, {} as any, leadPhones) };
+  }
+
+  it("answers whoever wrote last only when asked for 'last'", async () => {
+    const { controller, leadPhones } = route();
+    expect(await controller.getToOptions('lead-1', 'last')).toEqual({
+      selected: 'reply', claimantName: 'Dorothy Kessler', pickReason: null, numbers: [],
+    });
+    expect(leadPhones.defaultToFor).not.toHaveBeenCalled();
+  });
+
+  it('keeps no person as the claimant, and a person as that person', async () => {
+    const { controller, leadPhones } = route();
+    expect(await controller.getToOptions('lead-1')).toEqual({ selected: 'default', numbers: [] });
+    await controller.getToOptions('lead-1', 'heir-son');
+    expect(leadPhones.defaultToFor.mock.calls).toEqual([['lead-1', null], ['lead-1', 'heir-son']]);
+    expect(leadPhones.replyToFor).not.toHaveBeenCalled();
   });
 });
 

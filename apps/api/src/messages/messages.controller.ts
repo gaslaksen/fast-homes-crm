@@ -78,6 +78,14 @@ export class MessagesController {
   async getToOptions(@Param('leadId') leadId: string, @Query('person') person?: string) {
     // `person` is whose conversation is showing: 'claimant', a case person's
     // id, or nothing for Everyone. The default is that person's own number.
+    // 'last' is a thread that mixes everyone (the Inbox): whoever wrote last.
+    if (person === 'last') {
+      const [numbers, reply] = await Promise.all([
+        this.leadPhones.listForLead(leadId),
+        this.leadPhones.replyToFor(leadId),
+      ]);
+      return { ...reply, numbers };
+    }
     const [numbers, selected] = await Promise.all([
       this.leadPhones.listForLead(leadId),
       this.leadPhones.defaultToFor(leadId, person || null),

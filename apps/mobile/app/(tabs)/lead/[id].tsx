@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -20,6 +21,7 @@ import { useLeadDetail, useUpdateLead, fullName } from '@/features/leads/leads';
 import { useCall } from '@/features/calls/CallContext';
 import { prettyPhone } from '@/features/calls/hooks';
 import {
+  useAnswerTo,
   useLeadPhones,
   showPhoneSheet,
   phoneSubtitle,
@@ -114,6 +116,9 @@ export default function ThreadScreen() {
   const draftMut = useGenerateDraft(leadId);
   const markRead = useMarkRead();
   const [draft, setDraft] = useState('');
+  // The box empties as soon as Send is tapped and a failed send puts the text
+  // back, so the recipient is held until the send is settled.
+  const [sending, setSending] = useState(false);
   const listRef = useRef<FlatList<TimelineItem>>(null);
 
   // Which of the seller's numbers this text goes to. Starts on whichever the
@@ -122,13 +127,67 @@ export default function ThreadScreen() {
   // message.
   const { data: phones } = useLeadPhones(leadId);
   const numbers = phones?.numbers ?? [];
-  const [to, setTo] = useState('');
+  const [sellerTo, setSellerTo] = useState('');
   useEffect(() => {
-    if (phones?.selected) setTo((cur) => cur || phones.selected);
+    if (phones?.selected) setSellerTo((cur) => cur || phones.selected);
   }, [phones?.selected]);
-  const selectedTo = numbers.find((n) => n.number === to);
 
   const timeline = data?.timeline ?? [];
+
+  // A surplus case mixes the claimant, heirs and relatives in one thread, so
+  // an answer goes to whoever wrote last. The number above is the claimant's
+  // there. Until the lead loads the server is asked, and it gives any other
+  // lead its usual number.
+  const answersLastWriter = !lead?.source || lead.source === 'SURPLUS';
+  const lastWroteId =
+    [...timeline]
+      .reverse()
+      .find((t) => t.direction === 'INBOUND' && (t.kind === 'sms' || t.kind === 'email'))?.id ?? null;
+  const answer = useAnswerTo({
+    leadId,
+    lastWroteId,
+    enabled: answersLastWriter && !isLoading,
+    hasDraft: !!draft.trim() || sending,
+  });
+  const to = answersLastWriter ? answer.to : sellerTo;
+  const toNumbers = (answersLastWriter && answer.numbers) || numbers;
+  const selectedTo = toNumbers.find((n) => n.number === to);
+  // Sending with no number goes to the claimant, so nothing sends until it is
+  // known who this is for.
+  const noRecipient = answersLastWriter && !to;
+  const toCaption =
+    selectedTo && answer.claimantName && answersLastWriter && !selectedTo.heirId
+      ? `Claimant: ${answer.claimantName}`
+      : selectedTo && !selectedTo.isPrimary
+        ? phoneSubtitle(selectedTo)
+        : null;
+
+  function pickTo() {
+    if (answersLastWriter && answer.failed) {
+      answer.retry();
+      return;
+    }
+    showPhoneSheet({
+      title: 'Send to',
+      message: answersLastWriter
+        ? 'Who should this text go to?'
+        : 'Which of their numbers should this text go to?',
+      numbers: toNumbers,
+      onSelect: (p) => {
+        if (!answersLastWriter) {
+          setSellerTo(p.number);
+          return;
+        }
+        if (p.blocked) {
+          Alert.alert('Do not text', `${prettyPhone(p.number)}: ${p.blocked}.`);
+          return;
+        }
+        answer.pick(p.number);
+      },
+      forText: true,
+    });
+  }
+
   const name = lead ? fullName(lead) : 'Conversation';
 
   useEffect(() => {
@@ -150,12 +209,16 @@ export default function ThreadScreen() {
 
   async function onSend() {
     const body = draft.trim();
-    if (!body || send.isPending) return;
+    if (!body || send.isPending || noRecipient) return;
     setDraft('');
+    setSending(true);
     try {
       await send.mutateAsync({ message: body, to: to || undefined });
+      answer.sent();
     } catch {
       setDraft(body);
+    } finally {
+      setSending(false);
     }
   }
 
@@ -254,26 +317,26 @@ export default function ThreadScreen() {
 
           {/* Only shown when there is a real choice. One number on file is not
               a decision worth a row above the keyboard. */}
-          {numbers.length > 1 ? (
-            <TouchableOpacity
-              style={styles.toBar}
-              activeOpacity={0.7}
-              onPress={() =>
-                showPhoneSheet({
-                  title: 'Send to',
-                  message: 'Which of their numbers should this text go to?',
-                  numbers,
-                  onSelect: (p) => setTo(p.number),
-                  forText: true,
-                })
-              }
-            >
+          {numbers.length > 1 || (answersLastWriter && (noRecipient || !!answer.claimantName)) ? (
+            <TouchableOpacity style={styles.toBar} activeOpacity={0.7} onPress={pickTo}>
               <Text style={styles.toLabel}>To</Text>
-              <Text style={styles.toValue} numberOfLines={1}>
-                {prettyPhone(to || phones?.selected)}
-              </Text>
-              {selectedTo && !selectedTo.isPrimary ? (
-                <Text style={styles.toAlt}>{phoneSubtitle(selectedTo)}</Text>
+              {noRecipient ? (
+                <Text style={[styles.toAlt, styles.toReason]}>
+                  {answer.failed
+                    ? 'Could not load who this would go to. Tap to try again.'
+                    : answer.pending
+                      ? 'Checking who wrote last...'
+                      : answer.pickReason || 'Pick a number'}
+                </Text>
+              ) : (
+                <Text style={styles.toValue} numberOfLines={1}>
+                  {prettyPhone(to || phones?.selected)}
+                </Text>
+              )}
+              {toCaption ? (
+                <Text style={[styles.toAlt, styles.toCaption]} numberOfLines={1}>
+                  {toCaption}
+                </Text>
               ) : null}
               <View style={styles.spacer} />
               <ChevronRight size={15} color={colors.textMuted} />
@@ -302,9 +365,9 @@ export default function ThreadScreen() {
               multiline
             />
             <TouchableOpacity
-              style={[styles.sendBtn, (!draft.trim() || send.isPending) && styles.sendDisabled]}
+              style={[styles.sendBtn, (!draft.trim() || send.isPending || noRecipient) && styles.sendDisabled]}
               onPress={onSend}
-              disabled={!draft.trim() || send.isPending}
+              disabled={!draft.trim() || send.isPending || noRecipient}
             >
               {send.isPending ? (
                 <ActivityIndicator color="#fff" size="small" />
@@ -379,6 +442,8 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
   toLabel: { fontSize: 12, color: colors.textMuted },
   toValue: { fontSize: 13, fontWeight: '600', color: colors.text },
   toAlt: { fontSize: 11, color: colors.primary, fontWeight: '600' },
+  toCaption: { flexShrink: 1 },
+  toReason: { flex: 1 },
 
   composer: {
     flexDirection: 'row',
